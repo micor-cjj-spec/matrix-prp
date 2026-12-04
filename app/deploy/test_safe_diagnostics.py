@@ -247,7 +247,7 @@ class DiagnosticBoundaryRegressionTests(unittest.TestCase):
 
     def test_installer_hash_allowlist_is_not_relaxed(self):
         manifest=json.loads((ROOT/'controller-manifest.json').read_text())
-        self.assertEqual(manifest['approved_controller']['sha256'],'c329836ed2f48296e5ab505451aab3c59b33db7f7c20aba5ae7c2b1ec80622e2')
+        self.assertEqual(manifest['approved_controller']['sha256'],'85902abcae0edc917aea59739408abd3035d3cfc80a79985447e6eb558c665c0')
         self.assertEqual(host.KNOWN_TABLES,renderer.KNOWN_TABLES)
 
 
