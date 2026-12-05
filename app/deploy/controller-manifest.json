@@ -16,7 +16,7 @@
     "effective_sshd_sha256": "251897dfd75f68eba241ed7f541d0ef145345b840c97caf97ec009cc3f3cffc4",
     "forced_command": "/usr/local/bin/prp-deploy-gateway",
     "gateway_sha256": "d4743a9b7df77e10968bc8e5a94f2676e2c362a50d55ca0203ed88d85708b10b",
-    "policy_files_sha256": "eb9bd89a9d8398137f9d2a68b2277ed42442e636f714061c50e5cbfa7bc93fa3",
+    "policy_files_sha256": "72f60b109525fc7564b6d1fb1bb4a661a953b8588dd1f22e3450e651d3621ef1",
     "subsystem_command": "/usr/lib/openssh/sftp-server"
   },
   "ssh_policy_review": {
