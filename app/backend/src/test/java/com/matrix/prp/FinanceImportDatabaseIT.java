@@ -16,6 +16,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.ActiveProfiles;
@@ -26,6 +28,7 @@ import org.springframework.web.server.ResponseStatusException;
 class FinanceImportDatabaseIT {
     @Autowired FinanceImportService imports;
     @Autowired FinanceAccountMapper accounts;
+    @Autowired JdbcTemplate jdbc;
 
     private void owner(long id) {
         SecurityContextHolder.getContext().setAuthentication(
@@ -201,6 +204,66 @@ class FinanceImportDatabaseIT {
             assertThat(unchanged.ready()).isEqualTo(1);
         } finally {
             SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test void mapsSourceLinkDuplicateKeyToConflictAndRollsBackLedger() throws Exception {
+        long user = 8023514L;
+        String fixtureId = "race" + UUID.randomUUID().toString().replace("-", "");
+        String sourceId = "45" + fixtureId;
+        var upload = new MockMultipartFile("file", "wechat-race.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", sample(fixtureId));
+        String trigger = "uat_finance_source_link_duplicate";
+        try {
+            owner(user);
+            var account = new FinanceAccountEntity();
+            account.setUserId(user);
+            account.setName("race-account-" + fixtureId);
+            account.setType("cash");
+            account.setCurrency("CNY");
+            account.setOpeningBalance(BigDecimal.ZERO);
+            account.setCreatedAt(LocalDateTime.now());
+            account.setUpdatedAt(account.getCreatedAt());
+            account.setDeleted(0);
+            account.setNote("test");
+            accounts.insert(account);
+
+            var preview = imports.preview(upload, null);
+            assertThat(preview.ready()).isEqualTo(1);
+            int ledgerBefore = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM prp_finance_transactions WHERE user_id=?",
+                Integer.class, user);
+            int linksBefore = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM prp_finance_source_links WHERE user_id=? AND platform='WECHAT' AND source_transaction_id=?",
+                Integer.class, user, sourceId);
+
+            jdbc.execute("DROP TRIGGER IF EXISTS " + trigger);
+            jdbc.execute("CREATE TRIGGER " + trigger
+                + " BEFORE INSERT ON prp_finance_source_links FOR EACH ROW "
+                + "SIGNAL SQLSTATE '23000' SET MYSQL_ERRNO = 1062, MESSAGE_TEXT = 'UAT duplicate source link'");
+            try {
+                assertThatThrownBy(() -> imports.commit(preview.id(),
+                    new FinanceImportService.CommitRequest(Map.of("零钱", account.getId()))))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .satisfies(error -> assertThat(((ResponseStatusException) error).getStatusCode())
+                        .isEqualTo(HttpStatus.CONFLICT));
+
+                assertThat(jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM prp_finance_transactions WHERE user_id=?",
+                    Integer.class, user)).isEqualTo(ledgerBefore);
+                assertThat(jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM prp_finance_source_links WHERE user_id=? AND platform='WECHAT' AND source_transaction_id=?",
+                    Integer.class, user, sourceId)).isEqualTo(linksBefore);
+
+                var unchanged = imports.detail(preview.id());
+                assertThat(unchanged.ready()).isEqualTo(1);
+                assertThat(unchanged.posted()).isZero();
+            } finally {
+                jdbc.execute("DROP TRIGGER IF EXISTS " + trigger);
+            }
+        } finally {
+            SecurityContextHolder.clearContext();
+            jdbc.execute("DROP TRIGGER IF EXISTS " + trigger);
         }
     }
 
