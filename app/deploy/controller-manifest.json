@@ -2,9 +2,9 @@
   "schema_version": 1,
   "approved_controller": {
     "path": "/usr/local/sbin/prp-release",
-    "sha256": "c329836ed2f48296e5ab505451aab3c59b33db7f7c20aba5ae7c2b1ec80622e2",
-    "approval_date": "2026-10-17",
-    "provenance": "Explicit administrator authorization to upgrade stable controller capabilities. Installed exact reviewed self-contained versioned create-empty policy validator from V21 controller ae01801d85b01a6f978f0d030aad052b72e778f3e50185daf33445c2d32d7f7a. Restored-copy legacy V20-to-V21 and synthetic V20-to-V22 otherwise-unlisted-table rehearsals passed, including final rejection of callback/repeatable/Java/nested migration resources. Only reviewed preservation/snapshot/unpack/rehearsal/cutover functions and bounded validator changed; migration/recovery/gateway permissions retained. Independent root inventory and all 46 live-table fingerprints unchanged except controller record. Atomic root:root 0755; application remains V20, no restart/live migration. Root backup/review: /root/prp-contract-review and /root/prp-contract-guard-review.",
+    "sha256": "85902abcae0edc917aea59739408abd3035d3cfc80a79985447e6eb558c665c0",
+    "approval_date": "2026-12-05",
+    "provenance": "Owner-authorized backup file-mode hardening. See issue #260 comment 7380928478 for the exact candidate and independent review.",
     "production_release": "r39000630835-1",
     "application_commit": "86b1ec3ce9b97d54e084db8040464ff2b5b28a70"
   },
@@ -16,7 +16,7 @@
     "effective_sshd_sha256": "251897dfd75f68eba241ed7f541d0ef145345b840c97caf97ec009cc3f3cffc4",
     "forced_command": "/usr/local/bin/prp-deploy-gateway",
     "gateway_sha256": "d4743a9b7df77e10968bc8e5a94f2676e2c362a50d55ca0203ed88d85708b10b",
-    "policy_files_sha256": "eb9bd89a9d8398137f9d2a68b2277ed42442e636f714061c50e5cbfa7bc93fa3",
+    "policy_files_sha256": "72f60b109525fc7564b6d1fb1bb4a661a953b8588dd1f22e3450e651d3621ef1",
     "subsystem_command": "/usr/lib/openssh/sftp-server"
   },
   "ssh_policy_review": {
