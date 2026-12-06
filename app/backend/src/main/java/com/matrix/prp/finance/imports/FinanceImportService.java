@@ -150,10 +150,18 @@ public class FinanceImportService {
                 row.at(),LocalDateTime.now());
             transactions.insert(ledger);
             // Same DB transaction: if the unique identity collides, the entire ledger insertion rolls back.
-            jdbc.update("INSERT INTO prp_finance_source_links "
-                +"(user_id,platform,source_account_key,source_transaction_id,import_row_id,finance_transaction_id,created_at)"
-                +" VALUES (?,'WECHAT',?,?,?,?,NOW(6))",
-                owner,source,row.sourceId(),row.id(),ledger.getId());
+            try {
+                jdbc.update("INSERT INTO prp_finance_source_links "
+                    +"(user_id,platform,source_account_key,source_transaction_id,import_row_id,finance_transaction_id,created_at)"
+                    +" VALUES (?,'WECHAT',?,?,?,?,NOW(6))",
+                    owner,source,row.sourceId(),row.id(),ledger.getId());
+            } catch (DuplicateKeyException collision) {
+                // The pre-check is advisory under concurrency. The database unique
+                // key is authoritative; let the transaction roll back the ledger
+                // row and return a retryable conflict instead of leaking HTTP 500.
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This source transaction was imported concurrently; refresh and retry the batch", collision);
+            }
             jdbc.update("UPDATE prp_finance_import_rows SET row_status='POSTED',finance_transaction_id=? "
                 +"WHERE id=? AND user_id=?",ledger.getId(),row.id(),owner);
         }
