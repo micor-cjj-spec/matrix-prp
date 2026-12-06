@@ -18,6 +18,12 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.dao.DuplicateKeyException;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.reset;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.ActiveProfiles;
@@ -28,7 +34,7 @@ import org.springframework.web.server.ResponseStatusException;
 class FinanceImportDatabaseIT {
     @Autowired FinanceImportService imports;
     @Autowired FinanceAccountMapper accounts;
-    @Autowired JdbcTemplate jdbc;
+    @SpyBean JdbcTemplate jdbc;
 
     private void owner(long id) {
         SecurityContextHolder.getContext().setAuthentication(
@@ -213,7 +219,6 @@ class FinanceImportDatabaseIT {
         String sourceId = "45" + fixtureId;
         var upload = new MockMultipartFile("file", "wechat-race.xlsx",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", sample(fixtureId));
-        String trigger = "uat_finance_source_link_duplicate";
         try {
             owner(user);
             var account = new FinanceAccountEntity();
@@ -237,33 +242,35 @@ class FinanceImportDatabaseIT {
                 "SELECT COUNT(*) FROM prp_finance_source_links WHERE user_id=? AND platform='WECHAT' AND source_transaction_id=?",
                 Integer.class, user, sourceId);
 
-            jdbc.execute("DROP TRIGGER IF EXISTS " + trigger);
-            jdbc.execute("CREATE TRIGGER " + trigger
-                + " BEFORE INSERT ON prp_finance_source_links FOR EACH ROW "
-                + "SIGNAL SQLSTATE '23000' SET MYSQL_ERRNO = 1062, MESSAGE_TEXT = 'UAT duplicate source link'");
+            // Inject the database's duplicate-key exception at the authoritative
+            // unique-link insert, after the ledger insert has joined this transaction.
+            doThrow(new DuplicateKeyException("UAT duplicate source link"))
+                .when(jdbc).update(startsWith("INSERT INTO prp_finance_source_links"), any(Object[].class));
             try {
                 assertThatThrownBy(() -> imports.commit(preview.id(),
                     new FinanceImportService.CommitRequest(Map.of("零钱", account.getId()))))
                     .isInstanceOf(ResponseStatusException.class)
                     .satisfies(error -> assertThat(((ResponseStatusException) error).getStatusCode())
                         .isEqualTo(HttpStatus.CONFLICT));
-
-                assertThat(jdbc.queryForObject(
-                    "SELECT COUNT(*) FROM prp_finance_transactions WHERE user_id=?",
-                    Integer.class, user)).isEqualTo(ledgerBefore);
-                assertThat(jdbc.queryForObject(
-                    "SELECT COUNT(*) FROM prp_finance_source_links WHERE user_id=? AND platform='WECHAT' AND source_transaction_id=?",
-                    Integer.class, user, sourceId)).isEqualTo(linksBefore);
-
-                var unchanged = imports.detail(preview.id());
-                assertThat(unchanged.ready()).isEqualTo(1);
-                assertThat(unchanged.posted()).isZero();
             } finally {
-                jdbc.execute("DROP TRIGGER IF EXISTS " + trigger);
+                reset(jdbc);
             }
+
+            // The real MySQL transaction must roll back the ledger row written
+            // before the injected unique-key collision.
+            assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM prp_finance_transactions WHERE user_id=?",
+                Integer.class, user)).isEqualTo(ledgerBefore);
+            assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM prp_finance_source_links WHERE user_id=? AND platform='WECHAT' AND source_transaction_id=?",
+                Integer.class, user, sourceId)).isEqualTo(linksBefore);
+
+            var unchanged = imports.detail(preview.id());
+            assertThat(unchanged.ready()).isEqualTo(1);
+            assertThat(unchanged.posted()).isZero();
         } finally {
+            reset(jdbc);
             SecurityContextHolder.clearContext();
-            jdbc.execute("DROP TRIGGER IF EXISTS " + trigger);
         }
     }
 
