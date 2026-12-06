@@ -20,6 +20,7 @@ import org.springframework.http.HttpStatus;
 public class McpOAuthMetadataController {
     public static final List<String> SCOPES = List.of(
         "prp.tasks.read", "prp.finance.read", "prp.wellness.read", "prp.records.read", "prp.practice.read",
+        "prp.reviews.read", "prp.video.read",
         "prp.write.create", "prp.write.status", "prp.write.confirm", "prp.write.update", "prp.write.delete",
         "prp.wellness.write.create", "prp.wellness.write.update", "prp.wellness.write.delete",
         "prp.wellness.write.status", "prp.wellness.write.confirm");
@@ -33,11 +34,14 @@ public class McpOAuthMetadataController {
         @Value("${matrix-prp.mcp.oauth.resource:}") String resource,
         @Value("${matrix-prp.mcp.oauth.issuer:}") String issuer,
         @Value("${matrix-prp.mcp.oauth.advertised-scopes:prp.tasks.read}") String advertisedScopes,
-        @Value("${matrix-prp.mcp.write-enabled:false}") boolean writeEnabled) {
+        @Value("${matrix-prp.mcp.write-enabled:false}") boolean writeEnabled,
+        @Value("${matrix-prp.mcp.review-video-read-tools-enabled:false}") boolean reviewVideoReadToolsEnabled) {
         this.resource = McpOAuthResourceServerConfig.strictHttps(resource, "MCP OAuth resource");
         this.issuer = McpOAuthResourceServerConfig.strictHttps(issuer, "MCP OAuth issuer");
         this.metadata = metadataUrl(this.resource);
-        this.advertisedScopes = parseAdvertisedScopes(advertisedScopes, writeEnabled);
+        this.advertisedScopes = parseAdvertisedScopes(advertisedScopes, writeEnabled).stream()
+            .filter(scope -> reviewVideoReadToolsEnabled || (!scope.equals("prp.reviews.read") && !scope.equals("prp.video.read")))
+            .toList();
     }
 
     static List<String> parseAdvertisedScopes(String configured, boolean writeEnabled) {
