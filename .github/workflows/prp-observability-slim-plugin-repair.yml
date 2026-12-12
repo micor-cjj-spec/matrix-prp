@@ -74,6 +74,16 @@ jobs:
             printf 'USER %s\n' "$user"
           } > "$work/context/Dockerfile"
           cat "$work/context/Dockerfile"
+          mkdir -m 0755 "$RUNNER_TEMP/obs-grafana-build"
+          cp "$work/context/Dockerfile" "$RUNNER_TEMP/obs-grafana-build/Dockerfile"
+          printf '%s\n%s\n' "$full" "$slim" > "$RUNNER_TEMP/obs-grafana-build/upstream-images.txt"
+          python3 - "$work/bundle/$dir" > "$RUNNER_TEMP/obs-grafana-build/bundle-sha256.txt" <<'PY'
+          from pathlib import Path
+          import hashlib,sys
+          root=Path(sys.argv[1])
+          for f in sorted(root.rglob("*")):
+              if f.is_file(): print(hashlib.sha256(f.read_bytes()).hexdigest()+"  "+str(f.relative_to(root)))
+          PY
           if [ "$VARIANT" = plugin-only ]; then
             docker build --network none --pull=false -t obs-slim-repair:ci "$work/context"
           else
@@ -83,6 +93,7 @@ jobs:
           docker image inspect -f 'OBS_SLIM_REPAIR_IMAGE={{.Id}}' obs-slim-repair:ci
           echo "OBS_DERIVED_GRAFANA_ID=$(docker image inspect -f '{{.Id}}' obs-slim-repair:ci)" >> "$GITHUB_ENV"
           docker run --rm --network none --entrypoint dpkg-query obs-slim-repair:ci -W libc6 libc-bin | tee "$work/versions"
+          cp "$work/versions" "$RUNNER_TEMP/obs-grafana-build/libc-versions.txt"
           if [ "$VARIANT" = plugin-libc ]; then
             test "$(grep -cF 2.39-0ubuntu8.13 "$work/versions")" = 2
           fi
@@ -181,12 +192,12 @@ jobs:
         run: |
           set -Eeuo pipefail
           test "$(docker image inspect -f '{{.Id}}' obs-slim-repair:ci)" = "$OBS_DERIVED_GRAFANA_ID"
-          work="$(mktemp -d)"
-          trap 'rm -rf "$work"' EXIT
+          work="$RUNNER_TEMP/obs-grafana-evidence"
+          mkdir -m 0755 "$work"
           docker save obs-slim-repair:ci -o "$work/image.tar"
           chmod 644 "$work/image.tar"
           chmod 755 "$work"
-          sha256sum "$work/image.tar"
+          (cd "$work" && sha256sum image.tar > image.sha256 && cat image.sha256)
           scanner=ghcr.io/aquasecurity/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
           docker pull --platform linux/amd64 "$scanner"
           docker run --rm --cap-drop ALL --security-opt no-new-privileges --mount "type=bind,src=$work/image.tar,dst=/image.tar,readonly" "$scanner" image --input /image.tar --scanners vuln --severity HIGH,CRITICAL --ignorefile /dev/null --format json --timeout 7m --exit-code 0 > "$work/report.json"
@@ -203,7 +214,7 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         if: matrix.variant == 'plugin-libc'
         with:
-          python-version: '3.12'
+          python-version: '3.13.5'
       - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532
         if: matrix.variant == 'plugin-libc'
       - name: Full canonical P1-P4 regression using the same scanned local image
@@ -211,6 +222,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(python3 -c 'import sys; print(".".join(map(str,sys.version_info[:3])))')" = 3.13.5
           test "$(docker image inspect -f '{{.Id}}' obs-slim-repair:ci)" = "$OBS_DERIVED_GRAFANA_ID"
           work="$(mktemp -d)"
           tree="$work/canonical"
@@ -313,3 +325,23 @@ jobs:
           test -z "$(git diff --name-only HEAD)"
           test "$(docker image inspect -f '{{.Id}}' obs-slim-repair:ci)" = "$OBS_DERIVED_GRAFANA_ID"
           echo "OBS_SLIM_FULL_P1_P4=PASS|$OBS_DERIVED_GRAFANA_ID"
+          cd "$RUNNER_TEMP/obs-grafana-evidence"
+          sha256sum -c image.sha256
+          docker image rm obs-slim-repair:ci
+          docker load -i image.tar
+          test "$(docker image inspect -f '{{.Id}}' obs-slim-repair:ci)" = "$OBS_DERIVED_GRAFANA_ID"
+          cp "$RUNNER_TEMP/obs-grafana-build/"* .
+          python3 - <<'PY'
+          import json,os
+          from pathlib import Path
+          Path("acceptance.json").write_text(json.dumps({"image_config_id":os.environ["OBS_DERIVED_GRAFANA_ID"],"workflow_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"run_attempt":os.environ["GITHUB_RUN_ATTEMPT"],"scope":"CI_ONLY","p1_p4":"PASS","high_critical":0,"strict_native_offset_boundary":"NOT_ESTABLISHED"},indent=2)+"\n")
+          PY
+          echo "OBS_SLIM_ARCHIVE_RELOAD=PASS"
+      - name: Retain exact scanned and tested patched Grafana image and build evidence
+        if: matrix.variant == 'plugin-libc'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: obs-grafana-tested-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/obs-grafana-evidence/
+          if-no-files-found: error
+          retention-days: 14
