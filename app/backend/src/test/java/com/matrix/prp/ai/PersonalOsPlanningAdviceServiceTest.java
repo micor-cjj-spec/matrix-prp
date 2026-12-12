@@ -226,7 +226,7 @@ class PersonalOsPlanningAdviceServiceTest {
         selected(7);
         when(previews.preview(51,false)).thenReturn(snapshot("Synthetic capacity goal"));
         var first = advice.preview(51,false);
-        for (int i=1; i<1023; i++) advice.preview(51,false);
+        for (int i=1; i<63; i++) advice.preview(51,false);
         var ready = new CountDownLatch(2);
         var start = new CountDownLatch(1);
         var pool = Executors.newFixedThreadPool(2);
@@ -260,6 +260,9 @@ class PersonalOsPlanningAdviceServiceTest {
         assertThatThrownBy(() -> advice.preview(51,false))
             .isInstanceOfSatisfying(ResponseStatusException.class, ex ->
                 assertThat(ex.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS));
+        as(8);
+        selected(8);
+        assertThat(advice.preview(51,false)).isNotNull();
         verifyNoInteractions(gateway,store);
     }
 

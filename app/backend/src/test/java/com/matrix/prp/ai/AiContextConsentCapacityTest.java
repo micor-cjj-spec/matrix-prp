@@ -38,7 +38,7 @@ class AiContextConsentCapacityTest {
         when(context.preview(scopes)).thenReturn(snapshot);
         when(settings.selection(7)).thenReturn(new AiSettingsStore.Selection("deepseek","deepseek-chat"));
         var first=service.preview(scopes);
-        for(int i=1;i<2047;i++) service.preview(scopes);
+        for(int i=1;i<63;i++) service.preview(scopes);
         var ready=new CountDownLatch(2);
         var start=new CountDownLatch(1);
         var pool=Executors.newFixedThreadPool(2);
@@ -67,6 +67,8 @@ class AiContextConsentCapacityTest {
             .isInstanceOfSatisfying(ResponseStatusException.class,ex->
                 assertThat(ex.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS));
         as(8);
+        when(settings.selection(8)).thenReturn(new AiSettingsStore.Selection("deepseek","deepseek-chat"));
+        assertThat(service.preview(scopes)).isNotNull();
         assertThatThrownBy(()->service.consume(token,scopes)).isInstanceOf(ResponseStatusException.class);
         as(7);
         assertThatThrownBy(()->service.consume(token,List.of("finance"))).isInstanceOf(ResponseStatusException.class);

@@ -30,6 +30,7 @@ import org.springframework.web.server.ResponseStatusException;
 public final class PersonalOsChatExtractionService {
     private static final long TTL_MS = 180_000L;
     private static final int MAX_PENDING = 1024;
+    private static final int MAX_PENDING_PER_OWNER = 64;
     private static final int MAX_MESSAGE = 2000;
     private static final int MAX_OUTPUT = 6000;
     private static final int OUTPUT_TOKENS = 900;
@@ -71,7 +72,7 @@ public final class PersonalOsChatExtractionService {
     private final int perUserRequests, globalRequests;
     private final long perUserTokens, globalTokens;
     private final PersonalOsGrantRegistry<Grant> grants = new PersonalOsGrantRegistry<>(
-        MAX_PENDING, Grant::expiresAtMillis, System::currentTimeMillis);
+        MAX_PENDING, MAX_PENDING_PER_OWNER, Grant::owner, Grant::expiresAtMillis, System::currentTimeMillis);
 
     public PersonalOsChatExtractionService(AiStore conversations, AiSettingsService settings,
             AiModelGateway gateway, ObjectMapper mapper,

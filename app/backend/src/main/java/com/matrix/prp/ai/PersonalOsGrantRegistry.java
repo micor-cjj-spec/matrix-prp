@@ -16,14 +16,20 @@ final class PersonalOsGrantRegistry<G> implements AutoCloseable {
     private record Entry<T>(T grant, boolean approved) {}
     private final Map<String, Entry<G>> entries = new HashMap<>();
     private final int capacity;
+    private final int ownerCapacity;
+    private final ToLongFunction<G> owner;
     private final ToLongFunction<G> expiry;
     private final LongSupplier clock;
     private ScheduledExecutorService cleanup;
     private boolean closed;
 
-    PersonalOsGrantRegistry(int capacity, ToLongFunction<G> expiry, LongSupplier clock) {
-        if (capacity < 1) throw new IllegalArgumentException("Invalid capacity");
+    PersonalOsGrantRegistry(int capacity, int ownerCapacity, ToLongFunction<G> owner,
+                            ToLongFunction<G> expiry, LongSupplier clock) {
+        if (capacity < 1 || ownerCapacity < 1 || ownerCapacity > capacity)
+            throw new IllegalArgumentException("Invalid capacity");
         this.capacity = capacity;
+        this.ownerCapacity = ownerCapacity;
+        this.owner = Objects.requireNonNull(owner);
         this.expiry = Objects.requireNonNull(expiry);
         this.clock = Objects.requireNonNull(clock);
     }
@@ -33,6 +39,10 @@ final class PersonalOsGrantRegistry<G> implements AutoCloseable {
         purgeAt(now);
         if (closed || expiry.applyAsLong(grant) <= now || entries.size() >= capacity
                 || entries.containsKey(token)) return false;
+        long ownerId = owner.applyAsLong(grant);
+        // Count both phases under the existing lock; derive occupancy from entries.
+        if (entries.values().stream().filter(e -> owner.applyAsLong(e.grant()) == ownerId)
+                .limit(ownerCapacity).count() >= ownerCapacity) return false;
         entries.put(token, new Entry<>(grant, false));
         return true;
     }
