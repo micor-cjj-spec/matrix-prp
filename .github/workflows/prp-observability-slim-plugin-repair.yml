@@ -1,0 +1,178 @@
+name: PRP observability offline Slim plugin repair
+on:
+  pull_request:
+    branches:
+      - 'spike/observability-residual-image-review-450-20261213'
+    paths:
+      - '.github/workflows/prp-observability-slim-plugin-repair.yml'
+permissions:
+  contents: read
+jobs:
+  repair:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [plugin-only, plugin-libc]
+    steps:
+      - name: Build from exact upstream images with only the verified Prometheus bundle
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          set -Eeuo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          full=grafana/grafana@sha256:65d9af843625316b85b9cb89aad4c70f12db7238630a1cc7e66a20fc94205855
+          slim=grafana/grafana@sha256:a407164a8b74c003eb78b3fd861c6a267fb802b704a4b628493ce4513ae792c1
+          docker pull --platform linux/amd64 "$full"
+          docker pull --platform linux/amd64 "$slim"
+          test "$(docker image inspect -f '{{.Id}}' "$full")" = sha256:7628add99bd80e1bec855cf224dca2edc85194d63bbf6582c9324e61e19c5af1
+          test "$(docker image inspect -f '{{.Id}}' "$slim")" = sha256:41a505309486f4fd8844eabc09d5b49d68f60279d7334d102a9d577f4ce4498e
+          docker image inspect -f '{{.Config.User}}' "$slim" > "$work/user"
+          test -s "$work/user"
+          c="$(docker create "$full")"
+          docker cp "$c:/usr/share/grafana/data/plugins-bundled" "$work/bundle"
+          docker rm "$c"
+          python3 - "$work" <<'PY'
+          import hashlib,json,sys
+          from pathlib import Path
+          w=Path(sys.argv[1]); root=w/"bundle"
+          candidates=[]
+          for p in root.glob("*/plugin.json"):
+              d=json.loads(p.read_text())
+              if d.get("id")=="prometheus":
+                  candidates.append((p.parent,d))
+          assert len(candidates)==1, "exactly one upstream prometheus plugin required"
+          p,d=candidates[0]
+          assert d.get("type")=="datasource" and d.get("info",{}).get("version")
+          assert (p/"MANIFEST.txt").is_file(), "signed manifest required"
+          assert not any(f.is_symlink() for f in p.rglob("*")), "unexpected plugin symlink"
+          print("OBS_SLIM_PLUGIN="+p.name+"|"+d["id"]+"|"+d["info"]["version"])
+          for f in sorted(p.rglob("*")):
+              if f.is_file():
+                  print("OBS_SLIM_PLUGIN_FILE="+str(f.relative_to(p))+"|"+hashlib.sha256(f.read_bytes()).hexdigest())
+          (w/"dirname").write_text(p.name)
+          PY
+          dir="$(cat "$work/dirname")"
+          [[ "$dir" =~ ^[a-zA-Z0-9_-]+$ ]]
+          user="$(cat "$work/user")"
+          [[ "$user" =~ ^[a-zA-Z0-9_:-]+$ ]]
+          mkdir "$work/context"
+          {
+            printf 'FROM %s AS upstream\nFROM %s\n' "$full" "$slim"
+            if [ "$VARIANT" = plugin-libc ]; then
+              printf 'USER root\n'
+              printf '%s\n' 'RUN apt-get update && apt-get install -y --no-install-recommends libc6=2.39-0ubuntu8.13 libc-bin=2.39-0ubuntu8.13 && rm -rf /var/lib/apt/lists/*'
+            fi
+            printf 'COPY --from=upstream /usr/share/grafana/data/plugins-bundled/%s /usr/share/grafana/data/plugins-bundled/%s\n' "$dir" "$dir"
+            printf 'USER %s\n' "$user"
+          } > "$work/context/Dockerfile"
+          cat "$work/context/Dockerfile"
+          if [ "$VARIANT" = plugin-only ]; then
+            docker build --network none --pull=false -t obs-slim-repair:ci "$work/context"
+          else
+            docker build --pull=false -t obs-slim-repair:ci "$work/context"
+          fi
+          test "$(docker image inspect -f '{{.Config.User}}' obs-slim-repair:ci)" = "$user"
+          docker image inspect -f 'OBS_SLIM_REPAIR_IMAGE={{.Id}}' obs-slim-repair:ci
+          docker run --rm --network none --entrypoint dpkg-query obs-slim-repair:ci -W libc6 libc-bin | tee "$work/versions"
+          if [ "$VARIANT" = plugin-libc ]; then
+            test "$(grep -cF 2.39-0ubuntu8.13 "$work/versions")" = 2
+          fi
+      - name: Verify isolated plugin registration and authenticated proxy query
+        run: |
+          set -Eeuo pipefail
+          python3 - <<'PY'
+          import base64,json,secrets,subprocess,time,urllib.request,urllib.error
+          def run(*a):
+              return subprocess.check_output(a,text=True,timeout=300).strip()
+          def check(v,name):
+              assert v,name
+              print("OBS_SLIM_REPAIR_CASE="+name+":PASS",flush=True)
+          password=secrets.token_urlsafe(32)
+          admin={"Authorization":"Basic "+base64.b64encode(("admin:"+password).encode()).decode()}
+          opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+          def req(base,path,headers=None,method="GET",data=None):
+              h={"Accept":"application/json",**(headers or {})}
+              body=None if data is None else json.dumps(data).encode()
+              if body is not None: h["Content-Type"]="application/json"
+              try:
+                  with opener.open(urllib.request.Request(base+path,body,h,method=method),timeout=10) as res:
+                      return res.status,json.loads(res.read())
+              except urllib.error.HTTPError as e:
+                  return e.code,{}
+          def api(base,path,headers=None,method="GET",data=None):
+              status,doc=req(base,path,headers,method,data)
+              assert status in (200,201,202),str(status)+" "+path.split("?")[0]
+              return doc
+          def wait(fn):
+              end=time.monotonic()+90
+              while time.monotonic()<end:
+                  try:
+                      if fn(): return
+                  except (OSError,AssertionError,KeyError,ValueError): pass
+                  time.sleep(1)
+              raise AssertionError("bounded readiness timeout")
+          prom="prom/prometheus-linux-amd64@sha256:295d34eaac6077215ba64a18e08775dfe634edbce2415dae00e907d561150d80"
+          run("docker","pull","--platform","linux/amd64",prom)
+          assert run("docker","image","inspect","-f","{{.Id}}",prom)=="sha256:6b80d1bfeb2301fb093d7ee42e312d017322b7b784b0c563a8e3850cd1227cba"
+          run("docker","network","create","--internal","obs-slim-ci")
+          try:
+              def start(name,image,extra=()):
+                  run("docker","run","-d","--pull","never","--name",name,"--network","obs-slim-ci","--network-alias",name,"--memory","512m","--memory-swap","512m","--cpus","0.75","--pids-limit","128","--cap-drop","ALL","--security-opt","no-new-privileges",*extra,image)
+                  obj=json.loads(run("docker","inspect",name))[0]
+                  assert not obj["HostConfig"]["PortBindings"] and set(obj["NetworkSettings"]["Networks"])=={"obs-slim-ci"}
+                  return "http://"+obj["NetworkSettings"]["Networks"]["obs-slim-ci"]["IPAddress"]
+              p=start("prom",prom)+":9090"
+              g=start("graf", "obs-slim-repair:ci",("-e","GF_SECURITY_ADMIN_PASSWORD="+password,"-e","GF_AUTH_ANONYMOUS_ENABLED=false","-e","GF_ANALYTICS_REPORTING_ENABLED=false","-e","GF_ANALYTICS_CHECK_FOR_UPDATES=false","-e","GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES=false","-e","GF_PLUGINS_PREINSTALL_DISABLED=true"))+":3000"
+              wait(lambda: api(g,"/api/health").get("database")=="ok")
+              wait(lambda: api(p,"/api/v1/query?query=vector(1)")["data"]["result"])
+              plugins=api(g,"/api/plugins",admin)
+              ids={x["id"] for x in plugins}
+              check("prometheus" in ids,"prometheus-registered")
+              check(not ids.intersection({"tempo","jaeger","loki","mysql","mssql","grafana-postgresql-datasource","grafana-pyroscope-datasource","opentsdb"}),"unused-bundles-not-registered")
+              check(req(g,"/api/search")[0] in (401,403),"anonymous-denied")
+              api(g,"/api/datasources",admin,"POST",{"name":"Synthetic Prometheus","uid":"prp-synthetic","type":"prometheus","url":"http://prom:9090","access":"proxy","isDefault":True})
+              acc=api(g,"/api/serviceaccounts",admin,"POST",{"name":"ci-viewer","role":"Viewer"})["id"]
+              token=api(g,f"/api/serviceaccounts/{acc}/tokens",admin,"POST",{"name":"ci-token","secondsToLive":600})
+              viewer={"Authorization":"Bearer "+token["key"]}
+              check(len(api(g,"/api/datasources",viewer))==1,"viewer-one-datasource")
+              check(req(g,"/api/datasources",viewer,"POST",{"name":"denied","type":"prometheus","url":"http://prom:9090"})[0] in (401,403),"viewer-write-denied")
+              q="/api/datasources/proxy/uid/prp-synthetic/api/v1/query?query=vector(1)"
+              data=api(g,q,viewer)
+              check(data["status"]=="success" and float(data["data"]["result"][0]["value"][1])==1,"viewer-proxy-query")
+              api(g,"/api/dashboards/db",admin,"POST",{"dashboard":{"uid":"slim-ci","title":"Synthetic compatibility","schemaVersion":39,"panels":[{"id":1,"type":"timeseries","title":"Synthetic","datasource":{"type":"prometheus","uid":"prp-synthetic"},"targets":[{"refId":"A","expr":"vector(1)"}],"gridPos":{"x":0,"y":0,"w":12,"h":8}}]},"overwrite":False})
+              check(len(api(g,"/api/dashboards/uid/slim-ci",viewer)["dashboard"]["panels"])==1,"viewer-dashboard")
+              check(req(g,"/api/dashboards/db",viewer,"POST",{"dashboard":{"title":"denied"}})[0] in (401,403),"viewer-dashboard-write-denied")
+              check(req(g,f"/api/serviceaccounts/{acc}/tokens/{token['id']}",admin,"DELETE")[0] in (200,204),"token-revoked")
+              wait(lambda:req(g,q,viewer)[0] in (401,403))
+              check(True,"revoked-query-denied")
+          finally:
+              for name in ("graf","prom"):
+                  subprocess.run(["docker","rm","-fv",name],capture_output=True,timeout=30)
+              subprocess.run(["docker","network","rm","obs-slim-ci"],capture_output=True,timeout=30)
+          PY
+      - name: Scan exact derived image archive without exclusions
+        if: always()
+        run: |
+          set -Eeuo pipefail
+          docker image inspect obs-slim-repair:ci >/dev/null
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          docker save obs-slim-repair:ci -o "$work/image.tar"
+          chmod 644 "$work/image.tar"
+          chmod 755 "$work"
+          sha256sum "$work/image.tar"
+          scanner=ghcr.io/aquasecurity/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+          docker pull --platform linux/amd64 "$scanner"
+          docker run --rm --cap-drop ALL --security-opt no-new-privileges --mount "type=bind,src=$work/image.tar,dst=/image.tar,readonly" "$scanner" image --input /image.tar --scanners vuln --severity HIGH,CRITICAL --ignorefile /dev/null --format json --timeout 7m --exit-code 0 > "$work/report.json"
+          python3 - "$work/report.json" <<'PY'
+          import json,sys
+          d=json.load(open(sys.argv[1]))
+          assert d.get("Results"), "no scan targets"
+          rows={(r.get("Target"),v.get("Severity"),v.get("VulnerabilityID"),v.get("PkgName"),v.get("InstalledVersion"),v.get("FixedVersion")) for r in d["Results"] for v in r.get("Vulnerabilities") or []}
+          for row in sorted(rows,key=str): print("OBS_SLIM_FINDING="+json.dumps(row))
+          print("OBS_SLIM_SCAN_ROWS="+str(len(rows))+"; EVIDENCE_ONLY")
+          PY
