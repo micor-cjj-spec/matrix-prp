@@ -91,7 +91,8 @@ def main():
             check(json.loads(run("docker", "network", "inspect", net))[0]["Internal"], "internal-network")
             common = ["--network",net,"--user","65532:65532","--read-only","--cap-drop","ALL",
                       "--security-opt","no-new-privileges=true","--cpus","0.75","--pids-limit","128",
-                      "--log-driver","local","--log-opt","max-size=2m","--log-opt","max-file=1"]
+                      "--log-driver","local","--log-opt","max-size=2m","--log-opt","max-file=1",
+                      "--log-opt","compress=false"]
             for kind, mem, command in [
                 ("loki","512m",["--network-alias","loki","--tmpfs","/tmp/loki:rw,noexec,nosuid,nodev,size=128m,uid=65532,gid=65532,mode=0700",
                  "--mount",f"type=bind,src={HERE/'loki.yml'},dst=/etc/loki/ci.yml,readonly",
