@@ -273,6 +273,7 @@ jobs:
                       require(len(disabled)==len(bundled),"pilot-exact-disabled-plugin-ids")
           '''
           inject=inject+"        source=replace_once(source,"+repr(pilotold)+","+repr(pilotnew)+")\n"
+          inject += "    if path.name==\"ci_integration.py\":\n        source=replace_once(source,\"            check(scalar('sum(rate(http_server_requests_seconds_count{job=\\\"p2-app\\\"}[2m]))')>0 and\",\"            for job in (\\\"p2-app\\\",\\\"p2-keycloak\\\"):\\n                rate_expr = 'sum(rate(http_server_requests_seconds_count{job=\\\"' + job + '\\\"}[2m]))'\\n                eventually(lambda: nonempty(rate_expr), \\\"independent HTTP rate samples ready \\\"+job)\\n            check(scalar('sum(rate(http_server_requests_seconds_count{job=\\\"p2-app\\\"}[2m]))')>0 and\")\n"
           s=rep(s,"    module = types.ModuleType(name)",inject+"    module = types.ModuleType(name)")
           compile(s,"compat-local.py","exec")
           (w/"compat-local.py").write_text(s)
@@ -301,10 +302,14 @@ jobs:
           PY
           bash -n "$work/p4-local.sh"
           cd "$tree"
+          failed=0
           for group in smoke capacity pilot p2 alerts; do
-            PYTHONDONTWRITEBYTECODE=1 python3 "$work/compat-local.py" "$group"
+            if ! PYTHONDONTWRITEBYTECODE=1 python3 "$work/compat-local.py" "$group"; then
+              echo "OBS_SLIM_GROUP_FAILED=$group"; failed=1
+            fi
           done
-          bash "$work/p4-local.sh"
+          if ! bash "$work/p4-local.sh"; then echo "OBS_SLIM_GROUP_FAILED=p4"; failed=1; fi
+          test "$failed" = 0
           test -z "$(git diff --name-only HEAD)"
           test "$(docker image inspect -f '{{.Id}}' obs-slim-repair:ci)" = "$OBS_DERIVED_GRAFANA_ID"
           echo "OBS_SLIM_FULL_P1_P4=PASS|$OBS_DERIVED_GRAFANA_ID"
