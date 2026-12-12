@@ -17,7 +17,7 @@ import time
 
 from host_ops import POLICY, run_host_job
 from protocol import InvalidJob, require, parse, uuid4_text
-from task_grant import GrantStore
+from task_grant import GrantStore, MAX_HOST_QUEUED
 
 CONFIG = Path("/etc/matrix-prp-remote-host-v1")
 STATE = Path("/var/lib/matrix-prp-remote-host-v1")
@@ -26,7 +26,7 @@ DATABASE = STATE / "jobs.sqlite"
 LOCK = STATE / "dispatch.lock"
 MAX_LEASE = 86400
 BLOCKING = ("RUNNING", "CANCEL_REQUESTED", "RECONCILE_REQUIRED")
-MAX_QUEUED = 64
+MAX_QUEUED = MAX_HOST_QUEUED
 
 
 def trusted_directory(path, uid, private=False):
@@ -149,7 +149,7 @@ def dispatch_once(clock=time.time):
             return "DISABLED"
         # No retry after uncertain external effects. No plaintext result in
         # service logs. The existing authenticated transport retrieves it.
-        result = run_host_job(store, jid, clock)
+        result = run_host_job(store, jid, clock, launch_guard=lambda: enabled(clock))
         return "JOB_" + result["state"]
 
 

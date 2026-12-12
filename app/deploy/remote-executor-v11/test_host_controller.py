@@ -40,7 +40,7 @@ class ControllerTests(unittest.TestCase):
         return self.store.reserve_job(canonical(self.grant), b"mock-pin",
                                       binding, job, c.POLICY, self.clock)
 
-    def dispatch(self, enabled=(True, True), acquired=True):
+    def dispatch(self, enabled=(True, True, True), acquired=True):
         with patch.object(c, "enabled", side_effect=enabled), \
              patch.object(c, "locked", return_value=contextlib.nullcontext(acquired)), \
              patch.object(c, "checked_store", return_value=self.store):
@@ -75,6 +75,26 @@ class ControllerTests(unittest.TestCase):
         jid = self.job()
         self.assertEqual(self.dispatch(enabled=(True, False)), "DISABLED")
         self.assertEqual(self.store.status(jid)["state"], "QUEUED")
+
+    def test_late_lease_closure_after_claim(self):
+        jid = self.job()
+        with patch("host_ops.os.uname") as uname:
+            self.assertEqual(self.dispatch(enabled=(True, True, False)), "JOB_FAILED")
+            uname.assert_not_called()
+        self.assertIn("dispatch_lease_closed", self.store.status(jid)["result"]["summary"])
+
+    def test_capacity_across_grants_and_recovery(self):
+        with patch.object(t, "MAX_HOST_QUEUED", 2):
+            a = self.job()
+            self.grant["grantId"] = str(uuid.uuid4())
+            b = self.job()
+            self.grant["grantId"] = str(uuid.uuid4())
+            with self.assertRaises(InvalidJob):
+                self.job()
+            self.assertEqual(self.store.cancel(a, self.clock), "CANCELLED")
+            third = self.job()
+        self.assertEqual(self.store.status(b)["state"], "QUEUED")
+        self.assertEqual(self.store.status(third)["state"], "QUEUED")
 
     def test_running_or_uncertain_blocks_next(self):
         jid, other = self.job(), self.job()

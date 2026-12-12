@@ -94,6 +94,16 @@ class HostOpsTests(unittest.TestCase):
             self.assertEqual(h.run_host_job(self.store, jid, self.clock)["state"], "CANCELLED")
             cmd.assert_not_called()
 
+    def test_late_dispatch_lease_blocks_restart(self):
+        jid, _ = self.job("host.service.restart", h.CANARY)
+        with patch.object(h, "_pin_canary"), patch.object(h, "_systemctl") as cmd:
+            result = h.run_host_job(self.store, jid, self.clock,
+                                    launch_guard=lambda: False)
+            self.assertEqual(result["state"], "FAILED")
+            self.assertEqual(json.loads(result["result"]["summary"]),
+                             {"reason": "dispatch_lease_closed"})
+            cmd.assert_not_called()
+
     def test_pin_drift_blocks_restart(self):
         jid, _ = self.job("host.service.restart", h.CANARY)
         with patch.object(h, "_pin_canary", side_effect=InvalidJob("drift")), \

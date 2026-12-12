@@ -16,6 +16,7 @@ import host_records
 
 MAX_GRANT_SECONDS = 86400
 MAX_JOBS = 64
+MAX_HOST_QUEUED = 64
 OWNER_ID = 123868412
 # Explicit operation namespace; no wildcard, shell or executable path on host.
 # Independent, installation-local policy further intersects every grant.
@@ -181,6 +182,12 @@ class GrantStore:
             validate_binding(binding, grant, now, policy)
             if job is not None:
                 validate_bound_job(binding, job, now)
+                if binding["target"] == "prp-host":
+                    # Dedicated host store: bound all queued jobs across
+                    # grants in the same write transaction as admission.
+                    queued = con.execute("""SELECT count(*) FROM admitted_jobs
+                        WHERE state='QUEUED'""").fetchone()[0]
+                    require(queued < MAX_HOST_QUEUED, "host queue capacity exhausted")
             require(con.execute("SELECT 1 FROM revoked WHERE id=?", (gid,)).fetchone()
                     is None, "grant revoked")
             con.execute("INSERT OR IGNORE INTO grants VALUES (?,?)", (gid, fingerprint))

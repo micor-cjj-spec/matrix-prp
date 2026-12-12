@@ -159,3 +159,12 @@ network callers. No private key, lease, job or grant is created by setup.
 Tests cover closed/oversized input, identity modes and links, fixed
 independent lookup and the late lease recheck using local fixtures. This
 is a review candidate, not an enabled remote host service.
+
+## Post-sync review corrections
+
+The installed host dispatcher now supplies a local lease recheck after claim
+and preflight, immediately before the fixed operation. This does not undo an
+operation already started. Admission now atomically enforces the global
+64-queued-job limit across grants in the dedicated host database; cancelling
+a queued job frees capacity. Regression tests cover both boundaries. These
+changes do not activate admission, add a listener or expand host authority.

@@ -85,7 +85,7 @@ def _finish(store, jid, token, state, code, summary, clock):
     return store.status(jid)
 
 
-def run_host_job(store, jid, clock=time.time):
+def run_host_job(store, jid, clock=time.time, *, launch_guard=None):
     """One trusted local claim and one fixed operation. No exposed endpoint.
 
     The caller must be the installed, authenticated controller with a private
@@ -114,6 +114,12 @@ def run_host_job(store, jid, clock=time.time):
     if launch != "READY":
         return _finish(store, jid, token, "FAILED", 1,
                        {"reason": "authorization_expired"}, clock)
+    # The installed dispatcher supplies its independently bounded local
+    # lease guard. Check after the claim and all potentially slow preflight.
+    # This is not a promise of undoing a side effect after launch.
+    if launch_guard is not None and not launch_guard():
+        return _finish(store, jid, token, "FAILED", 1,
+                       {"reason": "dispatch_lease_closed"}, clock)
     try:
         if op == "host.info":
             info = os.uname()
