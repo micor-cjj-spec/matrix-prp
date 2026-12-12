@@ -59,3 +59,20 @@ A completed basic environment does not make any gate pass. All source trust,
 stage verification, production and deployment flags remain false; the output
 hash provides only integrity. No workflow, collector activation, signer,
 credential, or deployment changes. No current host state is inferred from CI.
+
+## Existing CI artifact descriptor capture
+
+The existing disposable OCI image workflow retains the prior Docker save review
+bundle unchanged and uploads a separate, small descriptor evidence artifact.
+The collector streams the exact reviewed archives; it never extracts paths or
+synthesizes a manifest. If the archive includes an OCI layout, it preserves
+the original content-addressed platform manifest/config and optional image
+index bytes, verifies hashes/descriptor sizes/selected config ID and revision
+label, and records checkout SHA/tree, run/attempt and archive digest. If the
+archive is legacy Docker save, the platform manifest remains unavailable.
+A partial, corrupt or ambiguous OCI layout fails closed. The layout root index
+digest is not a registry index digest; registry manifest digest remains null
+even when OCI-layout bytes match. This artifact is CI-only, contains no live
+runtime observations, and is not a release approval or a deployment input.
+No registry push, new workflow, shared staging modification or production hold
+change. Existing archive names and REVIEW-MANIFEST contract remain unchanged.
