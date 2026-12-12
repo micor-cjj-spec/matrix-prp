@@ -7,6 +7,8 @@ enabled or reloaded; no production files, GitHub variables, sudoers or SSH
 configuration are written. A separate review is required for live admission.
 """
 import argparse
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -25,6 +27,7 @@ SYSTEMD = "etc/systemd/system/"
 CONFIG = "etc/matrix-prp-remote-host-v1"
 STATE = "var/lib/matrix-prp-remote-host-v1"
 MAX_FILE = 1024 * 1024
+LOCK = Path("/run/lock/prp-p75c1-local.lock")
 HEX40 = re.compile(r"[0-9a-f]{40}")
 FILES = {
     **{PREFIX + name: HOST + name for name in
@@ -171,6 +174,24 @@ def output(*args):
                           stderr=subprocess.DEVNULL, text=True, timeout=20).stdout.strip()
 
 
+@contextlib.contextmanager
+def maintenance_lock():
+    # Same cooperative lock used by C.1/C.2 and the V1.1 scheduler.
+    fd = os.open(LOCK, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        info = os.fstat(fd)
+        need(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and
+             info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600,
+             "untrusted maintenance lock")
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        current = LOCK.lstat()
+        need((current.st_dev, current.st_ino) == (info.st_dev, info.st_ino),
+             "maintenance lock replaced")
+        yield
+    finally:
+        os.close(fd)
+
+
 def host_preflight(repo, candidate, files):
     need(os.geteuid() == 0, "local root operator required")
     need(all(not os.path.lexists(p) for p in GATES), "existing execution gate open")
@@ -209,14 +230,18 @@ def main():
     if args.plan:
         print("REX_INSTALL_PLAN=PASS")
         return
-    main_sha = host_preflight(args.repo, args.commit, files)
+    need(os.geteuid() == 0, "local root operator required")
     # Local explicitly invoked closed-state installation only. An unexpected
     # partial write must be inspected; do not blindly overwrite on retry.
     os.umask(0o077)
-    install_layout(Path("/"), files, 0)
-    need(all(not os.path.lexists(p) for p in GATES), "gate changed during install")
-    need(not os.path.lexists("/"+CONFIG+"/dispatch-lease.json"), "unexpected lease")
-    need(not os.path.lexists("/"+STATE+"/jobs.sqlite"), "unexpected database")
+    with maintenance_lock():
+        main_sha = host_preflight(args.repo, args.commit, files)
+        install_layout(Path("/"), files, 0)
+        need(all(not os.path.lexists(p) for p in GATES), "gate changed during install")
+        need(not os.path.lexists("/"+CONFIG+"/dispatch-lease.json"), "unexpected lease")
+        need(not os.path.lexists("/"+STATE+"/jobs.sqlite"), "unexpected database")
+        need(output("gh", "variable", "get", "PRP_REX_V11_ENABLED", "-R", REPO)
+             == "false", "relay changed during install")
     print("REX_INSTALL_MAIN="+main_sha)
     print("REX_INSTALL_CLOSED=PASS")
     print("REX_ACTIVATION=NOT_PERFORMED")
