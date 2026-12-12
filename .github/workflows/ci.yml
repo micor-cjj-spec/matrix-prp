@@ -197,6 +197,20 @@ jobs:
         run: python3 -m unittest discover -s app/scripts -p test_staging_runtime_evidence.py -v
       - name: Validate offline migration restore risk and unified release chain
         run: python3 -m unittest discover -s app/scripts -p test_staging_database_evidence.py -v
+      - name: Validate offline P3.7.1 evidence intake contract
+        run: python3 -m unittest discover -s app/scripts -p test_staging_evidence_intake.py -v
+      - name: Validate offline P3.7.2 signed runtime, database and module UAT receipts
+        run: python3 -m unittest discover -s app/scripts -p test_staging_authenticated_receipts.py -v
+      - name: Validate OCI descriptor byte correlation (offline only)
+        run: python3 -m unittest discover -s app/scripts -p test_staging_oci_evidence.py -v
+      - name: Validate OCI layout capture without registry or Docker access (synthetic only)
+        run: python3 -m unittest discover -s app/scripts -p test_collect_review_oci_descriptors.py -v
+      - name: Validate S6 environment and candidate status separation (offline only)
+        run: python3 -m unittest discover -s app/scripts -p test_staging_s6_status.py -v
+      - name: Validate legacy S0 inventory and report contract (synthetic only)
+        run: |
+          python3 -m unittest discover -s app/scripts -p test_unified_staging_inventory_readonly.py -v
+          python3 -m unittest discover -s app/scripts -p test_unified_staging_s0_report_review.py -v
       - name: Validate OAuth authorization metadata preflight fixtures
         run: python3 -m unittest discover -s app/deploy/mcp-oauth -p 'test_*.py' -v
       - name: Validate isolated MCP staging configuration guards

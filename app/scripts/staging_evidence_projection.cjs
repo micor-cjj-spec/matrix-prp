@@ -73,4 +73,28 @@ function projectStagingReview(input,now) {
       "INDEPENDENT_HUMAN_PROOF_NOT_ESTABLISHED"],
     deploymentAuthorized:false,productionAuthorized:false,releaseEligible:false,liveVerified:false};
 }
-module.exports={projectStagingReview};
+// Reconcile the historical #448 adapter through this existing producer.
+// Context is a reviewed caller claim, never an authentication source.
+function projectIntakeReadSmoke(input,context,now) {
+  requireValid(exact(context,["candidate","resultCommentId","identity"])&&
+    exact(context.candidate,["commit","tree","archive_digest","schema"])&&
+    sha(context.candidate.tree)&&sha(context.candidate.commit)&&digest(context.candidate.archive_digest)&&
+    pos(context.candidate.schema)&&context.candidate.schema<=1000000&&
+    pos(context.resultCommentId),"INVALID_INTAKE_CONTEXT");
+  const id=context.identity;
+  requireValid(exact(id,["existing_account_reused","account_created","ordinary_non_admin",
+    "credential_permissions_checked","mcp_grant_rows","login_method"])&&
+    ["existing_account_reused","account_created","ordinary_non_admin","credential_permissions_checked"]
+      .every(k=>typeof id[k]==="boolean")&&Number.isSafeInteger(id.mcp_grant_rows)&&id.mcp_grant_rows>=0&&
+    ["password_login","oauth_pkce"].includes(id.login_method),"INVALID_INTAKE_IDENTITY");
+  const projection=projectStagingReview(input,now);
+  const c=context.candidate;
+  requireValid(projection.candidate.commit===c.commit&&projection.candidate.artifactDigest===c.archive_digest&&
+    projection.candidate.schema===c.schema,"P36_INTAKE_CANDIDATE_MISMATCH");
+  requireValid(input.expectedRun.requestCommentId!==context.resultCommentId,"P36_REQUEST_RESULT_COMMENT_CONFLICT");
+  return {schema_version:1,source:"offline_p36_read_smoke_claim",candidate:{
+    commit:c.commit,tree:c.tree,archive_digest:c.archive_digest,schema:c.schema},
+    projection,run:{...input.expectedRun},result_comment_id:context.resultCommentId,
+    started_at:input.startedAt,finished_at:input.finishedAt,observed_at:now,identity:{...id}};
+}
+module.exports={projectStagingReview,projectIntakeReadSmoke};
