@@ -1,8 +1,8 @@
-name: PRP observability upstream P4 compatibility
+name: PRP observability final P4 compatibility
 on:
   pull_request:
     branches:
-      - 'feat/observability-v1-consolidated-20261212'
+      - 'spike/observability-upstream-security-450-20261213'
     paths:
       - 'app/scripts/observability-upstream-p4.sh'
       - '.github/workflows/prp-observability-upstream-p4.yml'

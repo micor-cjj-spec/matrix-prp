@@ -1,8 +1,8 @@
-name: PRP observability upstream image compatibility
+name: PRP observability final image compatibility
 on:
   pull_request:
     branches:
-      - 'feat/observability-v1-consolidated-20261212'
+      - 'spike/observability-upstream-security-450-20261213'
     paths:
       - 'app/scripts/observability-upstream-compatibility.py'
       - '.github/workflows/prp-observability-upstream-compatibility.yml'

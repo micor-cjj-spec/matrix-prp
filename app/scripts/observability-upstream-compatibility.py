@@ -11,9 +11,11 @@ import types
 
 BASE = "fb144920b0befbabcf86fbc8a38dc690a469f203"
 PROM = "prom/prometheus-linux-amd64@sha256:295d34eaac6077215ba64a18e08775dfe634edbce2415dae00e907d561150d80"
-GRAF = "grafana/grafana@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2"
-PINS = {PROM:"sha256:6b80d1bfeb2301fb093d7ee42e312d017322b7b784b0c563a8e3850cd1227cba",
-        GRAF:"sha256:3b3c2137b369800528bd8085ff938dc16c7f7e1966c005bdc67e6cfa09a1ba2f"}
+GRAF = "grafana/grafana@sha256:a407164a8b74c003eb78b3fd861c6a267fb802b704a4b628493ce4513ae792c1"
+AM = "prom/alertmanager@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36"
+BLACKBOX = "prom/blackbox-exporter-linux-amd64@sha256:6b07c4760f020098847e3b300b059dfbef8281bdbe10863f548aa9dbac8fa2f0"
+PINS = {AM:"sha256:c14aca9b65c86309c47748a2f3645ec1379a50c91878963c90f62125376cb256", BLACKBOX:"sha256:202d95990ea152bd5910ad1637338b15ccf0f8ca9ac3880a1d9e9968e96cceb7", PROM:"sha256:6b80d1bfeb2301fb093d7ee42e312d017322b7b784b0c563a8e3850cd1227cba",
+        GRAF:"sha256:41a505309486f4fd8844eabc09d5b49d68f60279d7334d102a9d577f4ce4498e"}
 OLD_PROM = "quay.io/prometheus/prometheus@sha256:aafa9d694e6a883c02db516d9f6e5b84e14195f49a2a6456a4cca815edda72b9"
 OLD_GRAF = "grafana/grafana@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101"
 
@@ -51,7 +53,8 @@ def main():
         raise RuntimeError("canonical detached clean tree required")
     group = sys.argv[1]
     for ref, expected in PINS.items():
-        if group in ("p2","alerts") and ref == GRAF:
+        required = {PROM, GRAF} if group in ("smoke","capacity","pilot") else ({PROM, BLACKBOX} if group == "p2" else {PROM, AM})
+        if ref not in required:
             continue
         run("docker", "pull", "--platform", "linux/amd64", ref)
         image = json.loads(run("docker", "image", "inspect", ref))[0]
@@ -77,9 +80,9 @@ def main():
                 ('== "13.3.2"', '== "13.4.0"'),
             )).main()
     elif group == "p2":
-        load(obs/"integration/ci_integration.py", "compat_p2", ((OLD_PROM, PROM),)).main()
+        load(obs/"integration/ci_integration.py", "compat_p2", ((OLD_PROM, PROM), ("quay.io/prometheus/blackbox-exporter@sha256:ea1c7aa3ef3f307cd03e85f34abb604478ccb90b567fc690da0cd9776da76b13", BLACKBOX))).main()
     else:
-        load(obs/"p3/ci_alerts.py", "compat_alerts", ((OLD_PROM, PROM),)).main()
+        load(obs/"p3/ci_alerts.py", "compat_alerts", ((OLD_PROM, PROM), ("quay.io/prometheus/alertmanager:v0.28.1", AM))).main()
     if run("git", "diff", "--name-only", "HEAD"):
         raise RuntimeError("canonical source mutated")
     print("OBS_UPSTREAM_COMPAT="+group+":PASS; CI_ONLY", flush=True)

@@ -92,7 +92,7 @@ def replace(s,a,b):
     return s.replace(a,b)
 pins={
     "prom/prometheus-linux-amd64@sha256:295d34eaac6077215ba64a18e08775dfe634edbce2415dae00e907d561150d80":"sha256:6b80d1bfeb2301fb093d7ee42e312d017322b7b784b0c563a8e3850cd1227cba",
-    "grafana/grafana@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2":"sha256:3b3c2137b369800528bd8085ff938dc16c7f7e1966c005bdc67e6cfa09a1ba2f",
+    "grafana/grafana@sha256:a407164a8b74c003eb78b3fd861c6a267fb802b704a4b628493ce4513ae792c1":"sha256:41a505309486f4fd8844eabc09d5b49d68f60279d7334d102a9d577f4ce4498e",
 }
 for ref, ident in pins.items():
     subprocess.run(["docker","pull","--platform","linux/amd64",ref],check=True)
@@ -101,7 +101,7 @@ for ref, ident in pins.items():
     print("OBS_UPSTREAM_P4_PIN="+ref+"|"+ident)
 s=(w/"exact-p4.py").read_text()
 s=replace(s,"quay.io/prometheus/prometheus@sha256:aafa9d694e6a883c02db516d9f6e5b84e14195f49a2a6456a4cca815edda72b9","prom/prometheus-linux-amd64@sha256:295d34eaac6077215ba64a18e08775dfe634edbce2415dae00e907d561150d80")
-s=replace(s,"grafana/grafana@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101","grafana/grafana@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2")
+s=replace(s,"grafana/grafana@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101","grafana/grafana@sha256:a407164a8b74c003eb78b3fd861c6a267fb802b704a4b628493ce4513ae792c1")
 # Native product probe: same historical checks, signed nonroot binary instead of vulnerable image.
 a='                run("docker","pull","--platform","linux/amd64",tag,timeout=300)'
 b='''                if key=="mcp":
