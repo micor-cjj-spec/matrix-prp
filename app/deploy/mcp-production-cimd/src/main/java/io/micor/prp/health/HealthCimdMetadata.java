@@ -1,5 +1,6 @@
 package io.micor.prp.health;
 import java.net.*;
+import java.math.BigInteger;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
@@ -55,12 +56,49 @@ public class HealthCimdMetadata extends ClientIdMetadataDocumentExecutor {
    n.put("token_endpoint_auth_method","private_key_jwt");
    require(JWKS.equals(n.path("jwks_uri").asText())&&!n.has("jwks"),"JWKS_URL");
    // Preflight the SAME pinned JWKS source. Native client-jwt verification still runs.
-   JsonNode keys=JsonSerialization.mapper.reader().with(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION).readTree(jwks).path("keys");
-   require(keys.isArray()&&keys.size()>0&&keys.size()<=4,"JWKS");
-   for(JsonNode k:keys){require("RSA".equals(k.path("kty").asText())&&k.hasNonNull("kid")&&k.hasNonNull("n")&&k.hasNonNull("e"),"JWKS_KEY");
-    for(String privateField:List.of("d","p","q","dp","dq","qi","k"))require(!k.has(privateField),"PRIVATE_JWK");}
+   validatePublicJwks(jwks);
    n.remove("token_endpoint_auth_methods_supported"); // ONLY this known extension is consumed.
    return JsonSerialization.readValue(n.toString(),OIDCClientRepresentation.class);
+ }
+ /** Preflight only. Native Keycloak still verifies actual signed assertions. */
+ static void validatePublicJwks(byte[] document)throws Exception{
+  require(document.length>0&&document.length<=65536,"JWKS_SIZE");
+  JsonNode root=JsonSerialization.mapper.reader()
+      .with(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+      .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+      .readTree(document);
+  require(root.isObject(),"JWKS_OBJECT");
+  JsonNode keys=root.path("keys");
+  require(keys.isArray()&&keys.size()>0&&keys.size()<=4,"JWKS");
+  Set<String> kids=new HashSet<>(),material=new HashSet<>();
+  for(JsonNode key:keys){
+   require(key.isObject()&&"RSA".equals(key.path("kty").asText()),"JWKS_KEY");
+   for(String field:List.of("d","p","q","dp","dq","qi","oth","k"))
+    require(!key.has(field),"PRIVATE_JWK");
+   // alg and use are optional in RFC 7517, but explicit conflicting values fail closed.
+   require(!key.has("alg")||"RS256".equals(key.path("alg").asText()),"JWKS_ALG");
+   require(!key.has("use")||"sig".equals(key.path("use").asText()),"JWKS_USE");
+   if(key.has("key_ops")){
+    JsonNode ops=key.get("key_ops");
+    require(ops.isArray()&&ops.size()==1&&"verify".equals(ops.get(0).asText()),"JWKS_OPS");
+   }
+   JsonNode kid=key.path("kid");
+   require(kid.isTextual()&&!kid.asText().isBlank()&&kid.asText().length()<=256&&kids.add(kid.asText()),"JWKS_KID");
+   BigInteger modulus=rsaInteger(key.path("n"),1366);
+   BigInteger exponent=rsaInteger(key.path("e"),6);
+   require(modulus.bitLength()>=2048&&modulus.bitLength()<=8192,"JWKS_MODULUS");
+   require(exponent.compareTo(BigInteger.valueOf(3))>=0&&exponent.testBit(0)&&exponent.bitLength()<=32,"JWKS_EXPONENT");
+   require(material.add(key.path("n").asText()+":"+key.path("e").asText()),"JWKS_DUPLICATE_MATERIAL");
+  }
+ }
+ static BigInteger rsaInteger(JsonNode value,int max)throws ClientPolicyException{
+  require(value.isTextual(),"JWKS_INTEGER");
+  String encoded=value.asText();
+  require(encoded.length()>0&&encoded.length()<=max&&encoded.matches("[A-Za-z0-9_-]+"),"JWKS_INTEGER");
+  byte[] raw;
+  try{raw=Base64.getUrlDecoder().decode(encoded);}catch(IllegalArgumentException e){throw reject("JWKS_INTEGER");}
+  require(raw.length>0&&raw[0]!=0&&Base64.getUrlEncoder().withoutPadding().encodeToString(raw).equals(encoded),"JWKS_INTEGER_CANONICAL");
+  return new BigInteger(1,raw);
  }
  static byte[] fetch(String url)throws Exception{
   if(!Set.of(ID,JWKS).contains(url))throw new IOException("URL");
