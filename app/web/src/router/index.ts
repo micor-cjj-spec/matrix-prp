@@ -148,6 +148,12 @@ const router = createRouter({
       meta: { requiresAuth: true, adminOnly: true, title: 'Codex 开发任务' },
     },
     {
+      path: '/me/observability',
+      name: 'my-observability',
+      component: () => import('@/views/ObservabilityView.vue'),
+      meta: { requiresAuth: true, adminOnly: true, title: '统一监控与运维' },
+    },
+    {
       path: '/me/settings',
       name: 'my-settings',
       component: () => import('@/views/MeDetailView.vue'),
