@@ -92,7 +92,10 @@ jobs:
               cfg=req("/config")[1].decode()
               print("OBS_P5_RETENTION_EFFECTIVE_CONFIG="+json.dumps([line.strip() for line in cfg.splitlines() if any(k in line for k in ("retention_enabled:","retention_period:","compaction_interval:","apply_retention_interval:","retention_delete_delay:","working_directory:","object_store:","active_index_directory:","cache_location:"))]),flush=True)
               assert "retention_enabled: "+str(retention).lower() in cfg
-              assert "retention_period: 72h" in cfg
+              # Loki canonicalizes its duration to 3d. Both strings denote 259200 seconds.
+              periods=[line.strip().split(":",1)[1].strip() for line in cfg.splitlines() if line.strip().startswith("retention_period:")]
+              assert periods and periods[0] in ("3d","72h","72h0m0s"),periods
+              check(True,"effective-72h-threshold-"+str(retention))
           def stop():
               global created
               run("docker","stop","--time","60",name,timeout=80)
