@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 from protocol import canonical, require, InvalidJob
+import host_records
 
 CANARY = "prp-remote-host-canary.service"
 CANARY_PATH = Path("/etc/systemd/system") / CANARY
@@ -22,7 +23,8 @@ READ_UNITS = frozenset({
 POLICY = frozenset({
     ("prp-host", "host.info", "self"),
     ("prp-host", "host.service.restart", CANARY),
-} | {("prp-host", "host.service.status", u) for u in READ_UNITS})
+} | {("prp-host", "host.service.status", u) for u in READ_UNITS}
+  | {("prp-host", op, host_records.RESOURCE) for op in host_records.OPS})
 SYSTEMCTL = "/usr/bin/systemctl"
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C"}
 STATUS_FIELDS = ("LoadState", "ActiveState", "SubState", "Result")
@@ -118,6 +120,8 @@ def run_host_job(store, jid, clock=time.time):
             result = {"system": info.sysname, "release": info.release, "machine": info.machine}
         elif op == "host.service.status":
             result = _status(resource, timeout)
+        elif op in host_records.OPS:
+            result = host_records.operate(m)
         elif op == "host.service.restart":
             # The only mutable operation is a dedicated pinned no-op canary.
             # Do not pass a caller-chosen service into the restart argv.
@@ -127,8 +131,10 @@ def run_host_job(store, jid, clock=time.time):
                     result["Result"] == "success", "restart outcome uncertain")
         else:
             raise InvalidJob("unknown operation")
+    except host_records.RecordConflict:
+        return _finish(store, jid, token, "FAILED", 1, {"reason": "record_conflict"}, clock)
     except (InvalidJob, OSError, subprocess.SubprocessError):
-        if op == "host.service.restart":
+        if op == "host.service.restart" or op in host_records.WRITES:
             return _finish(store, jid, token, "RECONCILE_REQUIRED", None, None, clock)
         return _finish(store, jid, token, "FAILED", 1, {"reason": "read_failed"}, clock)
     return _finish(store, jid, token, "SUCCEEDED", 0, result, clock)

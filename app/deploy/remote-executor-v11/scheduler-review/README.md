@@ -114,7 +114,7 @@ candidate synchronization and install provenance are still required.
 
 ## Closed installation candidate (no live activation)
 
-install_candidate.py produces an exact-commit inventory (14 files) with
+install_candidate.py produces an exact-commit inventory (15 files) with
 SHA256, checks Git regular-file modes and blob identities, compiles Python
 without executing it, and supports a locally invoked closed installation.
 The latter requires the exact candidate bytes and installer on current main,
@@ -127,3 +127,19 @@ A partial install is blocked for reconciliation rather than overwritten.
 No user operation is requested until the reviewed candidate has passed CI.
 The tests use a disposable local installation root and mock Git object I/O;
 actual target installation and activation are separate acceptance gates.
+
+## Fixed record CRUD increment (review only)
+
+One distinct scope, canary-record, supports create/read/update/delete on a
+single dedicated state file. Content is bounded canonical base64 (4096 raw
+bytes); update/delete use expected SHA256 compare-and-swap, and creation is
+exclusive. No caller-chosen path, directory, executable, database or
+production file is accepted. The installed controller serializes access in
+a private state directory. Descriptor-relative access, no symlinks/hardlinks,
+atomic publication and fsync protect the fixed record. Conflicts before
+mutation return FAILED; uncertain writes remain RECONCILE_REQUIRED and
+must not be replayed. The encrypted result path may return the test record,
+not arbitrary host files. This changes the reviewed install inventory to
+15 files. Tests execute real CRUD in a disposable directory with mocked
+approval signing; target installation and live authenticated ingress are
+still pending.

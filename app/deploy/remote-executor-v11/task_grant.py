@@ -12,6 +12,7 @@ from contextlib import closing
 
 from protocol import (canonical, parse, exact, integer, require, uuid4_text,
                       digest, cms_verify, validate_job)
+import host_records
 
 MAX_GRANT_SECONDS = 86400
 MAX_JOBS = 64
@@ -19,7 +20,7 @@ OWNER_ID = 123868412
 # Explicit operation namespace; no wildcard, shell or executable path on host.
 # Independent, installation-local policy further intersects every grant.
 SANDBOX = frozenset({"sandbox.bash", "sandbox.python", "artifact.inspect"})
-HOST = frozenset({"host.info", "host.service.status", "host.service.restart"})
+HOST = frozenset({"host.info", "host.service.status", "host.service.restart"}) | host_records.OPS
 
 
 def scope_item(target, item):
@@ -32,6 +33,8 @@ def scope_item(target, item):
         require(op in HOST, "unsupported host operation")
         if op == "host.info":
             require(resource == "self", "wrong host resource")
+        elif op in host_records.OPS:
+            require(resource == host_records.RESOURCE, "wrong record resource")
         else:
             # Service names are exact opaque identifiers, not argv or globs.
             import re
@@ -95,7 +98,10 @@ def validate_bound_job(binding, job, now):
         integer(job["issuedAt"], now - 300, now + 15)
         integer(job["expiresAt"], now + 1, job["issuedAt"] + 300)
         manifest = job["manifest"]
-        exact(manifest, "target operation resource timeoutSeconds")
+        if binding["operation"] in host_records.OPS:
+            host_records.validate_manifest(manifest)
+        else:
+            exact(manifest, "target operation resource timeoutSeconds")
         integer(manifest["timeoutSeconds"], 1, 120)
         require(manifest["resource"] == binding["resource"], "host resource mismatch")
         scope_item(manifest["target"], {k: manifest[k] for k in ("operation", "resource")})
