@@ -1,0 +1,17 @@
+[Unit]
+Description=PRP remote host operations nonproduction canary
+DefaultDependencies=no
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+DynamicUser=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+UMask=0077
+TimeoutStartSec=10s
+TimeoutStopSec=10s
+ExecStart=/usr/bin/true
