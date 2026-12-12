@@ -418,3 +418,29 @@ test('chat photo review cannot survive an account or conversation boundary', () 
   assert.match(editor, /const reviewId = props\.reviewId/)
   assert.match(editor, /token === revision && reviewId === props\.reviewId/)
 })
+
+test('context sharing invalidates outstanding responses on same-account draft, conversation and cancellation boundaries', () => {
+  const view = readFileSync(new URL('../src/views/ChatView.vue', import.meta.url), 'utf8')
+  const reset = view.slice(view.indexOf('function invalidatePreview('), view.indexOf('function removeScope('))
+  for (const field of ['++contextReviewGeneration', 'preview.value = null', 'previewVisible.value = false',
+    'previewing.value = false', 'confirming.value = false']) assert.ok(reset.includes(field), field)
+  assert.match(view, /watch\(\[input, selectedId, selectedScopes, provider, model, chatPhoto, photoSelectionVersion\],[\s\S]*?flush: 'sync'/)
+  for (const [start, end] of [['async function select(', 'async function loadOlder('],
+    ['function newChat(', 'function invalidatePreview(']]) {
+    assert.ok(view.slice(view.indexOf(start), view.indexOf(end)).includes('invalidatePreview()'))
+  }
+  assert.match(view, /:before-close="cancelContextDialog"/)
+  assert.match(view, /@click="invalidatePreview">取消/)
+  for (const [start, end] of [['async function showPreview(', 'async function confirmShare('],
+    ['async function confirmShare(', 'function copy(']]) {
+    const body = view.slice(view.indexOf(start), view.indexOf(end))
+    assert.match(body, /ticket === contextReviewGeneration/)
+    assert.match(body, /generation === chatAuthGeneration/)
+    assert.match(body, /ownerToken === auth.token/)
+    assert.match(body, /if \(current\(\)\)/)
+  }
+  const confirm = view.slice(view.indexOf('async function confirmShare('), view.indexOf('function copy('))
+  assert.ok(confirm.indexOf('if (!current()') < confirm.indexOf('await send(approved.contextToken)'))
+  assert.match(confirm, /preview.value !== review/)
+  assert.match(confirm, /sameContextScopes\(approved.scopes\)/)
+})

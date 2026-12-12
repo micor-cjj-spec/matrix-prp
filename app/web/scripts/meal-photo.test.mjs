@@ -213,3 +213,12 @@ test('blackout masks fill outward to pixel boundaries and stay opaque at crop ed
     { color: '#000000', args: [93, 93, 7, 7] },
   ])
 })
+
+// The local redaction gate does not determine external-provider retention.
+test('both photo entrypoints explain external AI provider privacy terms before submission', () => {
+  const chat = readFileSync(new URL('../src/views/ChatView.vue', import.meta.url), 'utf8')
+  const recorder = readFileSync(new URL('../src/components/wellness/WellnessAiRecorder.vue', import.meta.url), 'utf8')
+  for (const source of [chat, recorder]) {
+    assert.match(source, /所选 AI 服务商[^<]*PRP 不保存原图[^<]*隐私条款[^<]*数据处理规则/u)
+  }
+})

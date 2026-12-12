@@ -108,7 +108,7 @@ jobs:
         with:
           name: prp-mcp-oci-review-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/prp-reviewed-oci-images/
-          retention-days: 1
+          retention-days: 7
           compression-level: 0
           if-no-files-found: error
       - name: Capture original OCI layout descriptors from the exact reviewed archives (no push)
@@ -137,6 +137,15 @@ jobs:
             -o "$d/previous.zip"
           test "$(stat -c %s "$d/previous.zip")" = 234944495
           echo 'a2f1acc00d18ea20bc5d9893c9f6509b1fbe0f8383d636bcca5dddce500de90f  previous.zip' | (cd "$d" && sha256sum --check --status)
+      - name: Preserve the verified previous ZIP bytes (CI only, no release authority)
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 501 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/personal-os-v31-main-promotion-20261127' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: prp-v31-previous-zip-retained-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/prp-v31-rollback-input/previous.zip
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
       - name: Load exact reviewed OCI archives and exercise disposable runtime and V31 restore (no rebuild)
         id: exact_runtime
         env:

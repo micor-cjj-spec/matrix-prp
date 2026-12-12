@@ -12,7 +12,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
@@ -69,8 +70,8 @@ public final class PersonalOsChatExtractionService {
     private final boolean enabled;
     private final int perUserRequests, globalRequests;
     private final long perUserTokens, globalTokens;
-    private final ConcurrentHashMap<String, Grant> reviews = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, Grant> approved = new ConcurrentHashMap<>();
+    private final PersonalOsGrantRegistry<Grant> grants = new PersonalOsGrantRegistry<>(
+        MAX_PENDING, Grant::expiresAtMillis, System::currentTimeMillis);
 
     public PersonalOsChatExtractionService(AiStore conversations, AiSettingsService settings,
             AiModelGateway gateway, ObjectMapper mapper,
@@ -102,14 +103,12 @@ public final class PersonalOsChatExtractionService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                 "Select a nonempty text-only user message up to 2000 characters");
         }
-        purge();
-        if (reviews.size()+approved.size()>=MAX_PENDING)
-            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,"Too many pending knowledge reviews");
         var chosen=settings.selection(owner);
         String id=UUID.randomUUID().toString();
         var grant=new Grant(owner,conversationId,messageId,message.content(),
             chosen.provider(),chosen.model(),System.currentTimeMillis()+TTL_MS);
-        reviews.put(id,grant);
+        if (!grants.putPreview(id,grant))
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,"Too many pending knowledge reviews");
         return new Preview(id,conversationId,messageId,message.content(),
             grant.provider(),grant.model(),grant.expiresAtMillis());
     }
@@ -119,11 +118,10 @@ public final class PersonalOsChatExtractionService {
         requireEnabled();
         long owner=CurrentUser.id();
         if (previewId==null || !previewId.matches("[0-9a-f-]{36}")) throw invalid();
-        Grant grant=reviews.get(previewId);
+        Grant grant=grants.peek(previewId,false);
         requireGrant(grant,owner);
-        if (!reviews.remove(previewId,grant)) throw invalid();
         String token=UUID.randomUUID().toString();
-        approved.put(token,grant);
+        if (!grants.approve(previewId,token,grant)) throw invalid();
         return new Approved(token);
     }
 
@@ -132,9 +130,9 @@ public final class PersonalOsChatExtractionService {
         requireEnabled();
         long owner=CurrentUser.id();
         if (extractionToken==null || !extractionToken.matches("[0-9a-f-]{36}")) throw invalid();
-        Grant grant=approved.get(extractionToken);
+        Grant grant=grants.peek(extractionToken,true);
         requireGrant(grant,owner);
-        if (!approved.remove(extractionToken,grant)) throw invalid();
+        if (!grants.consume(extractionToken,grant)) throw invalid();
         // Re-fetch after token consumption: deletion, revocation or editing
         // invalidates the outbound grant before anything leaves the server.
         AiStore.Message current=ownedMessage(owner,grant.conversationId(),grant.messageId());
@@ -216,11 +214,8 @@ public final class PersonalOsChatExtractionService {
         if (!grant.provider().equals(chosen.provider()) || !grant.model().equals(chosen.model()))
             throw invalid();
     }
-    private void purge() {
-        long now=System.currentTimeMillis();
-        reviews.entrySet().removeIf(e -> e.getValue().expiresAtMillis()<=now);
-        approved.entrySet().removeIf(e -> e.getValue().expiresAtMillis()<=now);
-    }
+    @PostConstruct void startGrantCleanup() { if (enabled) grants.startCleanup(15_000); }
+    @PreDestroy void stopGrantCleanup() { grants.close(); }
     private static ResponseStatusException invalid() {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST,
             "Knowledge sharing grant expired, changed or already used");

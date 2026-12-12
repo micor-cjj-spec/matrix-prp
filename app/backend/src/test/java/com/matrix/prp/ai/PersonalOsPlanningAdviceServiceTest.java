@@ -7,6 +7,10 @@ import static org.mockito.Mockito.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.matrix.prp.auth.model.UserProfile;
 import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -214,6 +218,49 @@ class PersonalOsPlanningAdviceServiceTest {
         assertThatThrownBy(() -> advice.suggest(51, token))
             .isInstanceOf(ResponseStatusException.class);
         verify(gateway, times(1)).stream(any(), anyList(), anyInt(), any());
+    }
+
+
+    @Test void actualServiceConcurrentPreviewAndConfirmationRespectCapacity() throws Exception {
+        as(7);
+        selected(7);
+        when(previews.preview(51,false)).thenReturn(snapshot("Synthetic capacity goal"));
+        var first = advice.preview(51,false);
+        for (int i=1; i<1023; i++) advice.preview(51,false);
+        var ready = new CountDownLatch(2);
+        var start = new CountDownLatch(1);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            Callable<Boolean> attempt = () -> {
+                as(7);
+                try {
+                    ready.countDown();
+                    if (!start.await(5,TimeUnit.SECONDS)) throw new IllegalStateException("start timeout");
+                    advice.preview(51,false);
+                    return true;
+                } catch (ResponseStatusException ex) {
+                    if (ex.getStatusCode().equals(HttpStatus.TOO_MANY_REQUESTS)) return false;
+                    throw ex;
+                } finally {
+                    SecurityContextHolder.clearContext();
+                }
+            };
+            var a = pool.submit(attempt);
+            var b = pool.submit(attempt);
+            assertThat(ready.await(5,TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            assertThat(List.of(a.get(10,TimeUnit.SECONDS),b.get(10,TimeUnit.SECONDS)))
+                .containsExactlyInAnyOrder(true,false);
+        } finally {
+            start.countDown();
+            pool.shutdownNow();
+        }
+        // Confirmation transfers the existing slot; it must not create capacity.
+        advice.confirm(51,first.previewId());
+        assertThatThrownBy(() -> advice.preview(51,false))
+            .isInstanceOfSatisfying(ResponseStatusException.class, ex ->
+                assertThat(ex.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS));
+        verifyNoInteractions(gateway,store);
     }
 
 }
