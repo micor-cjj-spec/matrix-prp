@@ -69,7 +69,7 @@ def verify_sources():
     expected=set(paths)|set(manifest["integration_paths"])
     check(len(expected)==42,"42-authorized-paths")
     # Preserve the exact historical P2 scope and independently verify the
-    # accepted consolidation baseline. Only this test adaptation may differ.
+    # accepted consolidation baseline. Only the two documented CI adaptations may differ.
     consolidated = "5123b1c5410a54206005d3341949d64b3d2a3c4d"
     historical = "ee34a882c5a1a2296303a1a751a7869eb661b760"
     consolidated_base = "4397169413cd1c43844c7ac21fddc3016e5dfcba"
@@ -83,7 +83,8 @@ def verify_sources():
         check(len(baseline_paths) == 119 and expected <= baseline_paths,
               "exact-consolidated-baseline-scope")
         check(changed(consolidated, "HEAD") ==
-              {"app/observability/integration/ci_integration.py"},
+              {"app/observability/integration/ci_integration.py",
+               "app/observability/ci_capacity.py"},
               "exact-consolidated-adaptation-scope")
         check(changed(consolidated_base, "HEAD") == baseline_paths,
               "exact-consolidated-diff-scope")

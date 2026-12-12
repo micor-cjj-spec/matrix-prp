@@ -54,7 +54,43 @@ def blocks(name):
             result.append(meta)
     return result
 
-def timed_query(base, graf, auth, task):
+def aligned_end():
+    return int(time.time()) // INTERVAL * INTERVAL
+
+
+def range_result(base, graf, auth, task, end):
+    proxy = "/api/datasources/proxy/uid/obs450-cap"
+    params = urllib.parse.urlencode({
+        "query": 'sum by (instance) (prp_ci_fixture_value)',
+        "start": str(end - 60), "end": str(end), "step": str(INTERVAL),
+    })
+    target = base if task == 2 else graf
+    route = "" if task == 2 else proxy
+    result = api(target, route + "/api/v1/query_range?" + params,
+                 auth=None if task == 2 else auth)
+    rows = result.get("data", {}).get("result", [])
+    instances = {row.get("metric", {}).get("instance") for row in rows}
+    expected = {"fixture%d:9100" % i for i in range(1, TARGETS + 1)}
+    grid = list(range(end - 60, end + 1, INTERVAL))
+    valid = (result.get("status") == "success" and len(rows) == TARGETS
+             and instances == expected and all(
+                 [float(point[0]) for point in row.get("values", [])] == grid
+                 for row in rows))
+    diagnostic = {"task": task, "end": end, "status": result.get("status"),
+                  "series": len(rows), "samples_per_series": sorted(
+                      len(row.get("values", [])) for row in rows)}
+    return valid, diagnostic
+
+
+def ranges_ready(base, graf, auth):
+    end = aligned_end()
+    direct, proxy = (range_result(base, graf, auth, task, end) for task in (2, 3))
+    if not (direct[0] and proxy[0]):
+        print("OBS_CAP_RANGE_WARMUP=" + json.dumps([direct[1], proxy[1]]), flush=True)
+    return direct[0] and proxy[0]
+
+
+def timed_query(base, graf, auth, task, end):
     start = time.monotonic()
     proxy = "/api/datasources/proxy/uid/obs450-cap"
     if task == 0:
@@ -62,18 +98,11 @@ def timed_query(base, graf, auth, task):
     elif task == 1:
         assert scalar(graf, 'sum(up{job="fixture"})', auth=auth, prefix=proxy) == TARGETS
     else:
-        now = int(time.time())
-        params = urllib.parse.urlencode({
-            "query": 'sum by (instance) (prp_ci_fixture_value)',
-            "start": str(now - 60), "end": str(now), "step": "10",
-        })
-        target = base if task == 2 else graf
-        route = "" if task == 2 else proxy
-        result = api(target, route + "/api/v1/query_range?" + params,
-                     auth=None if task == 2 else auth)
-        assert result["status"] == "success" and len(result["data"]["result"]) == TARGETS
-        assert all(row["values"] for row in result["data"]["result"])
+        valid, diagnostic = range_result(base, graf, auth, task, end)
+        if not valid:
+            raise AssertionError("range result: " + json.dumps(diagnostic))
     return (time.monotonic() - start) * 1000
+
 
 def main():
     if os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted":
@@ -158,6 +187,12 @@ def main():
             require(scalar(graf, 'count(prp_ci_fixture_value)', auth=auth,
                            prefix="/api/datasources/proxy/uid/obs450-cap") == TARGETS * SERIES,
                     "cap-grafana-query")
+            # Instant readiness is insufficient for a full 60-second range.
+            # Warm both real query paths to the same complete seven-point grid
+            # before counting sustained load; keep the entire 240s load unchanged.
+            eventually(lambda: ranges_ready(prom, graf, auth),
+                       "four complete aligned range series on both paths", timeout=110)
+            require(True, "cap-direct-and-grafana-range-ready")
             started = time.monotonic()
             t_history = time.time()
             latencies, sizes, head_series = [], [], []
@@ -165,7 +200,8 @@ def main():
             with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
                 while time.monotonic() - started < DURATION:
                     write_fixture(fixtures, tick)
-                    latencies.extend(pool.map(lambda task: timed_query(prom, graf, auth, task), range(4)))
+                    end = aligned_end()
+                    latencies.extend(pool.map(lambda task: timed_query(prom, graf, auth, task, end), range(4)))
                     if scalar(prom, 'sum(up{job="node"})') != 1:
                         raise AssertionError("ordinary node lost during sustained load")
                     sizes.append(disk_size(names["prom"]))
