@@ -279,4 +279,3 @@ class GrantStore:
             row = self._record(con, jid)
             return {"jobId": jid, "state": row[3], "updated": row[6],
                     "result": parse(row[5]) if row[5] is not None else None}
-
