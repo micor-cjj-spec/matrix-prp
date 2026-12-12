@@ -395,12 +395,12 @@ const h529Entries=[
  ['impact-report',140444287659,45980919689,1,h529.impact,'Feature Impact Report','3d3c42e5aac5ba805825da76410c181273ba90b1'],
  ['dev-collab-contract',140444288158,45980919800,1,h529.contract,'PRP Dev Collaboration Contract','3d3c42e5aac5ba805825da76410c181273ba90b1']
 ]
-function h529CloseFixture(){
+export function h529CloseFixture(mainSha=branchSha){
  const repoName='micor-cjj-spec/matrix-prp'
  const pr={number:529,state:'closed',merged:true,draft:false,merge_commit_sha:h529.merge,merged_at:'2026-11-27T10:48:31Z',changed_files:7,
   base:{ref:'main',sha:h529.base,repo:{full_name:repoName,id:1261866723}},
   head:{ref:'dev',sha:h529.head,repo:{full_name:repoName,id:1261866723}}}
- const main={name:'main',protected:true,commit:{sha:branchSha}}
+ const main={name:'main',protected:true,commit:{sha:mainSha}}
  const integrationBranch={name:'integrate/'+req,protected:true,commit:{sha:h529.integration}}
  const files=[
   ['app/docs/dev-collab/INTEGRATION-ACCEPTANCE.md','added'],
