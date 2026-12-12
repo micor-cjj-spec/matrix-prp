@@ -8,9 +8,41 @@ import tempfile
 import unittest
 
 from review_release_evidence_bundle import GATES, verify_bundle, main
-from test_running_release_evidence import (
-    FakeEvidenceFixture, COMMIT, DIGEST, metadata,
-)
+# Pure synthetic fixture; no host collector, systemctl, /proc or root required.
+from datetime import datetime, timezone
+import hashlib
+
+COMMIT = "a" * 40
+DIGEST = hashlib.sha256(b"synthetic packaged jar bytes").hexdigest()
+CONTROLLER_SHA = hashlib.sha256(b"synthetic controller bytes").hexdigest()
+
+def metadata():
+    return {
+        "id": "r123456789-1", "commit": COMMIT, "schema_version": 23,
+        "backend_source": "b" * 40, "web_source": "c" * 64,
+        "files": {"backend.jar": DIGEST, "web/index.html": "d" * 64},
+    }
+
+class FakeEvidenceFixture:
+    def __init__(self, temp):
+        self.manifest = json.dumps({"approved_controller": {"sha256": CONTROLLER_SHA}}).encode()
+
+    def gather(self):
+        release = metadata()
+        raw = json.dumps(release, sort_keys=True).encode()
+        return {
+            "schema_version": 1, "source": "MANUAL_ROOT_READ_ONLY",
+            "observed_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "service_active": True, "process_jar_path_verified": True,
+            "release": {
+                "id": release["id"], "commit": COMMIT, "schema_version": 23,
+                "backend_jar_sha256": DIGEST,
+                "release_metadata_sha256": hashlib.sha256(raw).hexdigest(),
+            },
+            "controller_sha256": CONTROLLER_SHA,
+            "production_authorized": False, "independent_attestation_completed": False,
+        }
+
 
 
 CANDIDATE_COMMIT = "e" * 40
@@ -76,6 +108,22 @@ class ReleaseEvidenceBundleTests(unittest.TestCase):
         self.assertEqual(
             result["approval_gates"]["P5_REAL_PREVIOUS_AND_CANDIDATE_BINARY_COMPATIBILITY"],
             "BLOCKED_BASELINE_NOT_RUNNING_RELEASE")
+
+    def test_same_baseline_commit_with_different_jar_remains_blocked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            inputs = fixture_inputs(FakeEvidenceFixture(tmp))
+            inputs[4]["jar_sha256"] = "0" * 64
+            result = verify_json(inputs)
+        self.assertFalse(result["runtime_jar_matches_supplied_ci_baseline"])
+        self.assertFalse(result["production_authorized"])
+        self.assertFalse(result["publication_gate_passed"])
+
+    def test_stale_observation_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            inputs = fixture_inputs(FakeEvidenceFixture(tmp))
+            inputs[0]["observed_utc"] = "2000-01-01T00:00:00Z"
+            with self.assertRaises(ValueError):
+                verify_json(inputs)
 
     def test_forged_ci_or_release_metadata_rejected(self):
         edits = [

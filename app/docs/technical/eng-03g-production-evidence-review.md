@@ -1,3 +1,11 @@
+# Historical ENG-03G — offline JAR evidence preservation
+
+Reconciled from #102 27185f03a65c8a1be007d48432790a107642203b on main 7935b58884c86fffbf08f0a074ae70c6bc36bccb. The original stacked #96–#101 assets remain reachable in the unchanged historical ancestry; they are not installed or activated by this candidate. The existing OCI/signed receipt design in #323/#449 remains authoritative for its own current scope. The historical six-input JAR/release.json reconciliation is separately useful for interpreting legacy evidence, never for publishing or authorizing deployment.
+
+This candidate retains the two original offline validators, and adapts the original five regression methods to an entirely synthetic in-memory host-observation fixture; two additional tests cover stale time and same-commit/different-JAR mismatch. Existing deployment-gate-tests unittest discovery executes these tests without new workflow or host access. The historical root-only collector, expanded DB/JAR rehearsal and other inherited assets are explicitly out of scope pending separate disposition. No production permission, release hold, trusted receipt registration or runtime activation.
+
+## Original historical design (not current operating instructions)
+
 # ENG-03G · Independent evidence intake and production hold dossier
 
 **Status: review-only, production publication BLOCKED by design.** This work is
