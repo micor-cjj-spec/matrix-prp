@@ -3,6 +3,7 @@ from release_evidence import inventory, exact, digest, sha, schema
 from staging_build_evidence import assess_build
 from staging_runtime_evidence import assess_runtime
 from staging_database_evidence import assess_database
+from staging_oci_evidence import assess_oci_evidence
 from release_evidence import markdown as inventory_markdown
 
 FIELDS = {"schemaVersion", "source", "state", "candidate", "bindingDigest",
@@ -23,7 +24,8 @@ SMOKE_STATES = {"API_SMOKE_PASS", "API_SMOKE_INCOMPLETE", "BLOCKED_RUNNER",
 
 
 def build_review(bundle, projection, *, build_snapshot=None, expected_jobs=None, now=None,
-                 runtime_snapshot=None, runtime_now=None, database_snapshot=None, database_now=None):
+                 runtime_snapshot=None, runtime_now=None, database_snapshot=None, database_now=None,
+                 oci_snapshot=None, oci_now=None):
     """Combine existing inventory and untrusted projection without promoting any gate."""
     report = inventory(bundle)
     exact(projection, FIELDS, "offline staging projection")
@@ -90,6 +92,17 @@ def build_review(bundle, projection, *, build_snapshot=None, expected_jobs=None,
         report["offline_build_review"] = build
     elif expected_jobs is not None or now is not None:
         raise ValueError("Incomplete build snapshot parameters")
+    if oci_snapshot is not None:
+        exact(oci_snapshot, {"candidate_tree", "expected", "raw_bytes", "runtime"}, "OCI snapshot")
+        oci_candidate = {**candidate, "tree": oci_snapshot["candidate_tree"]}
+        oci = assess_oci_evidence(oci_candidate, oci_snapshot["expected"],
+                                  oci_snapshot["raw_bytes"], oci_snapshot["runtime"], oci_now)
+        if build_snapshot is None or build_snapshot["candidate_tree"] != oci_candidate["tree"]:
+            blockers.append("oci:OCI_BUILD_TREE_UNBOUND")
+        blockers.extend("oci:" + f for f in oci["findings"])
+        report["offline_oci_review"] = oci
+    elif oci_now is not None:
+        raise ValueError("Incomplete OCI snapshot parameters")
     if runtime_snapshot is not None:
         runtime = assess_runtime(candidate, p, runtime_snapshot, runtime_now)
         blockers.extend("runtime:" + f for f in runtime["findings"])
@@ -142,6 +155,7 @@ def unified_markdown(report):
     for title, field, owner in (
             ("Read smoke", "offline_staging_projection", "Staging owner (#396)"),
             ("CI and artifact", "offline_build_review", "CI / build maintainer"),
+            ("OCI descriptor bytes", "offline_oci_review", "CI / build maintainer"),
             ("Runtime and UAT", "offline_runtime_review", "Staging owner / module owner"),
             ("Migration, restore, risk", "offline_database_review", "Database / security reviewer")):
         lines.append("| " + title + " | " + ("Assertions reviewed; unverified" if field in report else

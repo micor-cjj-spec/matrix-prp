@@ -24,3 +24,23 @@ Candidate is repository/offline review only, based on dev `4397169413cd1c43844c7
 4. Review historical PR closure only after the preserved source/test candidate is validated and any remaining unique semantics are dispositioned. Do not delete branches. No main/dev merge or live workflow enablement authorized here.
 
 References: #396 closeout and #323 handoff, #448 reconciliation comment 7179743067, #411 archive comment 7654287473.
+
+## OCI descriptor-byte review (follow-up)
+
+The existing release evidence review now optionally includes an offline OCI
+descriptor section. The independently reviewed expected policy names the
+backend/gateway platform manifest, config digest and optional index digest.
+The reviewer supplies ORIGINAL descriptor bytes (not reserialized JSON, a Docker
+save manifest, the Actions ZIP, or the inner release archive). Verify each hash,
+descriptor size/media type, unique selected platform, config revision label and
+rootfs/layer inventory shape. Historical config-only IDs leave this gate missing.
+MySQL is separately preserved under the existing database/runtime contract.
+
+Before/after runtime observations are untrusted claims and must explicitly name
+the same candidate commit/tree/archive/schema and both service manifest/config
+digests. Missing, stale, changed or mixed observations cannot correlate. Byte
+integrity does not establish registry origin, actual image layer bytes, build
+provenance, live runtime identity, or a real UAT. No new workflow, registry
+credential, trusted signer, deploy path or production authorization. A revision
+label is a consistency claim, not a signed source attestation. Existing P3.6
+review stays BLOCKED/HELD; even complete synthetic input cannot set VERIFIED.
