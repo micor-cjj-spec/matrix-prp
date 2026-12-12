@@ -36,7 +36,7 @@ jobs:
           assert d["tag_name"]=="v0.35.1" and not d["draft"] and not d["prerelease"]
           a=[x for x in d["assets"] if x["name"]=="alertmanager-web-ui-0.35.1.tar.gz"]
           assert len(a)==1,"official UI asset missing"
-          a=a[0]; assert re.fullmatch(r"sha256:[0-9a-f]{64}",a["digest"])
+          a=a[0]; assert a["digest"]=="sha256:c1d5fc13bcfe8acac52993ce77378f60507c04a933182feb99524f948d6b1dd4"
           assert a["browser_download_url"]=="https://github.com/prometheus/alertmanager/releases/download/v0.35.1/alertmanager-web-ui-0.35.1.tar.gz"
           (w/"asset.sha").write_text(a["digest"].split(":")[1]+"  ui.tar.gz\n")
           print("OBS_AM_UI_DIGEST="+a["digest"])
@@ -60,6 +60,10 @@ jobs:
           go get golang.org/x/net@v0.62.0
           go mod verify
           go list -m all > "$work/modules-after"
+          evidence="$RUNNER_TEMP/obs-am-evidence"
+          mkdir -m 0755 "$evidence"
+          cp "$work/modules-before" "$work/modules-after" "$work/asset.sha" go.mod go.sum "$evidence/"
+          git diff -- go.mod go.sum > "$evidence/dependency.patch"
           git diff -- go.mod go.sum
           diff -u "$work/modules-before" "$work/modules-after" || test "$?" = 1
           test "$(go list -m -f '{{.Version}}' golang.org/x/net)" = v0.62.0
@@ -71,6 +75,8 @@ jobs:
             grep -E 'golang.org/x/net[[:space:]]+v0.62.0' "$work/$bin.buildinfo"
             sha256sum "$work/bin/$bin"
           done
+          cp "$work/"*.buildinfo "$evidence/"
+          (cd "$work/bin" && sha256sum alertmanager amtool) > "$evidence/binaries.sha256"
           ref=prom/alertmanager@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
           docker pull --platform linux/amd64 "$ref"
           test "$(docker image inspect -f '{{.Id}}' "$ref")" = sha256:c14aca9b65c86309c47748a2f3645ec1379a50c91878963c90f62125376cb256
@@ -82,11 +88,11 @@ jobs:
         run: |
           set -Eeuo pipefail
           test "$(docker image inspect -f '{{.Id}}' obs-am-patch:ci)" = "$OBS_AM_PATCH_ID"
-          work="$(mktemp -d)"
-          trap 'rm -rf "$work"' EXIT
+          work="$RUNNER_TEMP/obs-am-evidence"
+          test -d "$work"
           docker save obs-am-patch:ci -o "$work/image.tar"
           chmod 755 "$work"; chmod 644 "$work/image.tar"
-          sha256sum "$work/image.tar"
+          (cd "$work" && sha256sum image.tar > image.sha256 && cat image.sha256)
           scanner=ghcr.io/aquasecurity/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
           docker pull --platform linux/amd64 "$scanner"
           docker run --rm --cap-drop ALL --security-opt no-new-privileges --mount "type=bind,src=$work/image.tar,dst=/image.tar,readonly" "$scanner" image --input /image.tar --scanners vuln --severity HIGH,CRITICAL --ignorefile /dev/null --format json --timeout 7m --exit-code 0 > "$work/report.json"
@@ -125,3 +131,23 @@ jobs:
           PYTHONDONTWRITEBYTECODE=1 python3 ci_alerts.py
           test "$(docker image inspect -f '{{.Id}}' obs-am-patch:ci)" = "$OBS_AM_PATCH_ID"
           echo "OBS_AM_PATCH_P3=PASS|$OBS_AM_PATCH_ID"
+          export OBS_AM_PATCH_ID
+          python3 - <<'PY'
+          import json,os
+          from pathlib import Path
+          p=Path(os.environ["RUNNER_TEMP"])/"obs-am-evidence"
+          (p/"acceptance.json").write_text(json.dumps({"image_config_id":os.environ["OBS_AM_PATCH_ID"],"workflow_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"run_attempt":os.environ["GITHUB_RUN_ATTEMPT"],"source":"cc2a702d3833dcdb115465827b2820cdef8a0a38","scope":"CI_ONLY","p3":"PASS","high_critical":0},indent=2)+"\n")
+          PY
+          cd "$RUNNER_TEMP/obs-am-evidence"
+          sha256sum -c image.sha256
+          docker image rm obs-am-patch:ci
+          docker load -i image.tar
+          test "$(docker image inspect -f '{{.Id}}' obs-am-patch:ci)" = "$OBS_AM_PATCH_ID"
+          echo "OBS_AM_ARCHIVE_RELOAD=PASS"
+      - name: Retain only tested image and public build evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: obs-alertmanager-tested-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/obs-am-evidence/
+          if-no-files-found: error
+          retention-days: 14
