@@ -205,7 +205,7 @@ class GrantStore:
         require(row is not None, "unknown admitted job")
         return row
 
-    def claim(self, jid, policy, clock):
+    def claim(self, jid, policy, clock, *, expected_target=None):
         """Atomically recheck current scope, expiry and revocation at claim.
         Only trusted controller invokes this; a claim does not launch a process.
         A lost claim is never automatically replayed.
@@ -216,6 +216,8 @@ class GrantStore:
             if state != "QUEUED":
                 return None
             binding, job, grant = map(parse, (binding_raw, job_raw, grant_raw))
+            if expected_target is not None:
+                require(binding["target"] == expected_target, "wrong runner target")
             now = int(clock())
             if con.execute("SELECT 1 FROM revoked WHERE id=?", (grant["grantId"],)).fetchone():
                 self._transition(con, jid, "CANCELLED", now)
@@ -234,6 +236,41 @@ class GrantStore:
             con.execute("UPDATE admitted_jobs SET claim=? WHERE id=?", (token, jid))
             self._transition(con, jid, "RUNNING", now)
             return {"job": job, "binding": binding, "claim": token}
+
+    def launch_status(self, jid, claim, policy, clock):
+        """Recheck the current claim before an external side effect.
+        Revocation after this check is an in-flight cancellation request,
+        not proof that an external side effect was prevented.
+        """
+        with closing(sqlite3.connect(self.path, timeout=5)) as con, con:
+            con.execute("BEGIN IMMEDIATE")
+            binding_raw, job_raw, grant_raw, state, token, _, _ = self._record(con, jid)
+            require(type(claim) is str and claim == token, "wrong launch claim")
+            if state == "CANCEL_REQUESTED":
+                return "CANCEL_REQUESTED"
+            require(state == "RUNNING", "no active launch claim")
+            binding, job, grant = map(parse, (binding_raw, job_raw, grant_raw))
+            now = int(clock())
+            if con.execute("SELECT 1 FROM revoked WHERE id=?", (grant["grantId"],)).fetchone():
+                self._transition(con, jid, "CANCEL_REQUESTED", now)
+                return "CANCEL_REQUESTED"
+            if now >= min(job["expiresAt"], grant["expiresAt"]):
+                return "EXPIRED"
+            validate_binding(binding, grant, now, policy)
+            validate_bound_job(binding, job, now)
+            return "READY"
+
+    def events(self, jid, after=0, limit=100):
+        """Bounded state history; no claim tokens, scripts, secrets or raw logs."""
+        integer(after, 0, 2**63-1)
+        integer(limit, 1, 100)
+        with closing(sqlite3.connect(self.path, timeout=5)) as con:
+            self._record(con, jid)
+            rows = con.execute("""SELECT seq,state,recorded FROM lifecycle_events
+                WHERE job_id=? AND seq>? ORDER BY seq LIMIT ?""",
+                               (jid, after, limit)).fetchall()
+            return [{"sequence": seq, "state": state, "recordedAt": at}
+                    for seq, state, at in rows]
 
     def cancel(self, jid, clock):
         """Trusted local cancellation intent; running process needs real reaping."""

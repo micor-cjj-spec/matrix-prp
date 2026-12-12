@@ -53,3 +53,22 @@ The scheduler additionally reuses the exact C.2 runtime file and unit pins, chec
 ## E.2/E.4 durable admission-to-claim lifecycle (offline)
 
 The same trusted local database now atomically binds a grant reservation to the actual canonical manifest and job, records lifecycle transitions, rechecks current local policy, expiry and revocation at claim, and denies reclaims. Legacy admission-only records cannot be dispatched. Cancel/revoke of queued jobs is terminal; running jobs become CANCEL_REQUESTED, not CANCELLED until the trusted runner confirms reaping. Uncertain results remain terminal for dispatch. The API is not an exposed endpoint: actual ingress identity verification, local storage permissions, production release separation, runtime process cancellation and signed result transport must be connected and tested before use. Host manifest admission accepts only exact scoped operations, not arbitrary shell. This increment does not add a live host execution path.
+
+## E.3 initial fixed host adapter (review-only)
+
+`host_ops.py` binds the durable host claim to a fixed independent local policy.
+It implements host.info (kernel/architecture, no hostname), selected exact
+remote-executor unit status, and restart of **only** a dedicated pinned
+nonproduction canary unit that runs /usr/bin/true under a dynamic unprivileged
+identity. The reviewed unit is not installed or enabled. The adapter has no
+CLI, SSH entrypoint, sudoers rule, arbitrary executable/path/args or production
+mutation capability. The controller must independently authenticate the ingress,
+use a private GrantStore, and provision the approval pin; the actual integration
+and installation are not included. Unit pin and current grant authorization
+are checked before a mutable call. A restart timeout or uncertain manager
+result is recorded as RECONCILE_REQUIRED, not retried or marked cancelled.
+Revocation between claim and launch blocks the side effect; revocation after
+launch is cancellation intent and does not undo an external side effect.
+Lifecycle events support bounded pagination, not process stdout/stderr.
+Tests use an actual read-only local uname and mocked systemctl, not target
+host acceptance. No production deployment or arbitrary root command is approved.
