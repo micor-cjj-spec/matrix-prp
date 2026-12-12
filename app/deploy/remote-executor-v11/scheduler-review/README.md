@@ -72,3 +72,20 @@ launch is cancellation intent and does not undo an external side effect.
 Lifecycle events support bounded pagination, not process stdout/stderr.
 Tests use an actual read-only local uname and mocked systemctl, not target
 host acceptance. No production deployment or arbitrary root command is approved.
+
+## E.2/E.3 authenticated host task transport candidate
+
+The review-only host_task_transport module composes existing CMS primitives,
+independent GitHub Owner metadata checks, a separately signed task grant,
+actual job admission, durable request replay claims, scoped cancellation and
+signed/encrypted result queries. The new command namespace is deliberately
+not wired to any live workflow, SSH service or production listener. It is
+host-only and constrained by the existing fixed canary/read policy. The
+controller must install trusted private storage, separate identities and
+local authorization, then receive separate review and target acceptance.
+A request consumed before a crash is not retried; fresh status requests
+reconcile the known job ID. A fresh owner-authenticated query can retrieve a
+terminal result after grant expiry or revocation without authorizing a job.
+Tests exercise real OpenSSL CMS with ephemeral independent keys and fixture
+GitHub records, including actual local read-only host info. No network access,
+real credentials, target deployment or privileged production service restart.
