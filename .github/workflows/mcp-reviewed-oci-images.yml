@@ -20,6 +20,7 @@ on:
       - "app/deploy/mcp-staging/ci_verify_container_images.sh"
       - "app/deploy/mcp-staging/ci_export_review_oci_images.sh"
       - "app/deploy/mcp-staging/smoke_disposable.sh"
+      - "app/deploy/mcp-staging/ci_v31_restore_review.sh"
       - "app/deploy/mcp-staging/verify_oci_migration_jar.py"
       - "app/deploy/mcp-staging/test_verify_oci_migration_jar.py"
       - "app/deploy/mcp-staging/live_v2_artifact_readonly.py"
@@ -46,6 +47,7 @@ on:
       - "app/deploy/mcp-staging/ci_verify_container_images.sh"
       - "app/deploy/mcp-staging/ci_export_review_oci_images.sh"
       - "app/deploy/mcp-staging/smoke_disposable.sh"
+      - "app/deploy/mcp-staging/ci_v31_restore_review.sh"
       - "app/deploy/mcp-staging/verify_oci_migration_jar.py"
       - "app/deploy/mcp-staging/test_verify_oci_migration_jar.py"
       - "app/deploy/mcp-staging/live_v2_artifact_readonly.py"
@@ -77,6 +79,12 @@ jobs:
           bash -n app/deploy/mcp-staging/ci_verify_container_images.sh
           bash -n app/deploy/mcp-staging/ci_export_review_oci_images.sh
           bash -n app/deploy/mcp-staging/smoke_disposable.sh
+          bash -n app/deploy/mcp-staging/ci_v31_restore_review.sh
+          if env -u GITHUB_ACTIONS bash app/deploy/mcp-staging/ci_v31_restore_review.sh; then
+            echo "V31 restore must reject non-CI execution" >&2; exit 1
+          else
+            test "$?" = 2
+          fi
           python3 -m unittest discover -s app/scripts -p test_review_oci_runtime.py -v
           python3 -m unittest discover -s app/deploy/mcp-staging -p test_verify_oci_migration_jar.py -v
           python3 -m unittest discover -s app/deploy/mcp-staging -p test_live_v2_artifact_readonly.py -v
@@ -108,12 +116,27 @@ jobs:
           path: ${{ runner.temp }}/prp-reviewed-oci-descriptors/
           retention-days: 7
           if-no-files-found: error
-      - name: Load exact reviewed OCI archives and exercise disposable runtime (no rebuild)
-        run: bash app/deploy/mcp-staging/smoke_disposable.sh --review-archive
+      - name: Load exact reviewed OCI archives and exercise disposable runtime and V31 restore (no rebuild)
+        id: exact_runtime
+        run: |
+          bash app/deploy/mcp-staging/smoke_disposable.sh --review-archive
+          if [[ "$(node -p "Math.max(...require('./app/deploy/migration-policy.json').rules.map(r => r.version))")" == 31 ]]; then
+            test -s "$RUNNER_TEMP/prp-reviewed-oci-runtime/V31-RESTORE-REVIEW.json"
+            echo "v31_restore_required=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Upload exact exported-image runtime review (CI only)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: prp-oci-runtime-review-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/prp-reviewed-oci-runtime/OCI-RUNTIME-REVIEW.json
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload populated V31 restore review (CI only)
+        if: steps.exact_runtime.outputs.v31_restore_required == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: prp-v31-restore-review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/prp-reviewed-oci-runtime/V31-RESTORE-REVIEW.json
           retention-days: 7
           if-no-files-found: error

@@ -167,4 +167,7 @@ if [[ "$mode" == "--review-archive" ]]; then
   [[ "$failed" == 0 ]] || exit 1
   capture_runtime "$evidence/after.txt"
   python3 ../../scripts/review_oci_runtime.py finish --schema "$schema" --failed "$failed"
+  if [[ "$schema" == 31 ]]; then
+    bash ci_v31_restore_review.sh
+  fi
 fi
