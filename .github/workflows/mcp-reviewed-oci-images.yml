@@ -84,6 +84,7 @@ jobs:
           bash -n app/deploy/mcp-staging/smoke_disposable.sh
           bash -n app/deploy/mcp-staging/ci_v31_restore_review.sh
           bash -n app/deploy/mcp-staging/ci_v31_rollback_review.sh
+          python3 -m unittest discover -s app/deploy/mcp-staging -p test_ci_v31_resource_review.py -v
           if env -u GITHUB_ACTIONS bash app/deploy/mcp-staging/ci_v31_restore_review.sh; then
             echo "V31 restore must reject non-CI execution" >&2; exit 1
           else
@@ -151,7 +152,12 @@ jobs:
         env:
           PRP_CI_V31_ROLLBACK_REQUIRED: ${{ (github.event_name == 'pull_request' && github.event.pull_request.number == 501 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/personal-os-v31-main-promotion-20261127') && 'YES' || 'NO' }}
         run: |
-          bash app/deploy/mcp-staging/smoke_disposable.sh --review-archive
+          if [[ "$PRP_CI_V31_ROLLBACK_REQUIRED" == YES ]]; then
+            python3 app/deploy/mcp-staging/ci_v31_resource_review.py
+            test -s "$RUNNER_TEMP/prp-reviewed-oci-runtime/V31-RESOURCE-REVIEW.json"
+          else
+            bash app/deploy/mcp-staging/smoke_disposable.sh --review-archive
+          fi
           if [[ "$(node -p "Math.max(...require('./app/deploy/migration-policy.json').rules.map(r => r.version))")" == 31 ]]; then
             test -s "$RUNNER_TEMP/prp-reviewed-oci-runtime/V31-RESTORE-REVIEW.json"
             echo "v31_restore_required=true" >> "$GITHUB_OUTPUT"
@@ -183,5 +189,14 @@ jobs:
         with:
           name: prp-v31-rollback-review-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/prp-reviewed-oci-runtime/V31-ROLLBACK-REVIEW.json
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload sampled V31 resource observation (CI only)
+        if: steps.exact_runtime.outputs.v31_rollback_required == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: prp-v31-resource-review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/prp-reviewed-oci-runtime/V31-RESOURCE-REVIEW.json
           retention-days: 7
           if-no-files-found: error
