@@ -9,7 +9,10 @@ import sys
 SCANNER = "ghcr.io/aquasecurity/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb"
 GROUPS = {
     "prometheus": {
-        "prometheus-patch": "quay.io/prometheus/prometheus:v3.13.6",
+        # Quay v3.13.6 returned manifest unknown in run 49002318013.
+        # Official per-architecture Docker Hub regular images (not distroless).
+        "prometheus-patch": "prom/prometheus-linux-amd64:v3.13.6",
+        "prometheus-latest-patch": "prom/prometheus-linux-amd64:v3.13.7",
     },
     "grafana": {
         "grafana-patch": "grafana/grafana:13.3.3",
