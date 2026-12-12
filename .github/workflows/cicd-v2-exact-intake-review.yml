@@ -1,0 +1,134 @@
+# Temporary, read-only exact historical artifact replay. No deployment authority.
+name: CI-CD V2 exact exported OCI intake replay
+on:
+  push:
+    branches: [review/cicd-v2-evidence-replay-20261213]
+    paths: ['.github/workflows/cicd-v2-exact-intake-review.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  exact-intake:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 9f1d0fb7dda5f9ad00b9f80b45e041516998a274
+          persist-credentials: false
+      - name: Fetch independently reviewed exact provider ZIP bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = '9f1d0fb7dda5f9ad00b9f80b45e041516998a274'
+          test "$(git rev-parse HEAD^{tree})" = '058cc32e2e0603da47409abde4661fdc5940d177'
+          test "$(git hash-object app/scripts/staging_ci_oci_review_intake.py)" = 93b259293214a25f1f136ce64e80840238b74cde
+          d="$RUNNER_TEMP/prp-exact-intake-replay"
+          mkdir -m 700 "$d"
+          cd "$d"
+          fetch() {
+            local role="$1" id="$2" size="$3" sha="$4"
+            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 180 --max-filesize "$size" -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/micor-cjj-spec/matrix-prp/actions/artifacts/$id/zip" -o "$role.zip"
+            test "$(stat -c %s "$role.zip")" = "$size"
+            echo "$sha  $role.zip" | sha256sum --check --status
+          }
+          fetch images 16630642674 234954979 f2e8d3de39d13f1175e70d9de954f593b48f6f130c87eee369a75a4f5dfacd2d
+          fetch descriptors 16630249025 9494 e2fa318a338426100b66f9378da8eadafc6dbdb1edec50a43d798c6ceaca4f72
+          fetch runtime 16631205934 1401 6f56b06ac630c563a68ecf668168f9d50be47f9890d3b93a33a2f530a446e35d
+          cat > policy.json <<'JSON'
+          {
+            "schema_version": 1,
+            "profile": "ci_exported_oci_review_v1",
+            "repository": "micor-cjj-spec/matrix-prp",
+            "branch": "feat/personal-os-v31-main-promotion-20261127",
+            "head": "9f1d0fb7dda5f9ad00b9f80b45e041516998a274",
+            "base": "b3de87663793224063592a74e01f8f1621e420ae",
+            "checkout": "86af885bd2a7d878774281d8aba384413cec8d54",
+            "tree": "058cc32e2e0603da47409abde4661fdc5940d177",
+            "schema": 31,
+            "run_id": 49007151814,
+            "latest_attempt": 1,
+            "job": {
+              "id": 150737436932,
+              "name": "mcp-integrated-runtime-oci / Build final Vue Nginx/Java runtime images and inspect them without live services",
+              "run_id": 49007151814,
+              "attempt": 1,
+              "head": "9f1d0fb7dda5f9ad00b9f80b45e041516998a274",
+              "checkout": "86af885bd2a7d878774281d8aba384413cec8d54",
+              "tree": "058cc32e2e0603da47409abde4661fdc5940d177",
+              "parents": [
+                "b3de87663793224063592a74e01f8f1621e420ae",
+                "9f1d0fb7dda5f9ad00b9f80b45e041516998a274"
+              ],
+              "status": "completed",
+              "conclusion": "success",
+              "started_at": 1797098475,
+              "finished_at": 1797098692
+            },
+            "artifacts": {
+              "images": {
+                "id": 16630642674,
+                "name": "prp-mcp-oci-review-49007151814-1",
+                "zip_digest": "sha256:f2e8d3de39d13f1175e70d9de954f593b48f6f130c87eee369a75a4f5dfacd2d",
+                "size": 234954979,
+                "run_id": 49007151814,
+                "attempt": 1,
+                "head": "9f1d0fb7dda5f9ad00b9f80b45e041516998a274",
+                "created_at": 1797098568
+              },
+              "descriptors": {
+                "id": 16630249025,
+                "name": "prp-oci-descriptors-49007151814-1",
+                "zip_digest": "sha256:e2fa318a338426100b66f9378da8eadafc6dbdb1edec50a43d798c6ceaca4f72",
+                "size": 9494,
+                "run_id": 49007151814,
+                "attempt": 1,
+                "head": "9f1d0fb7dda5f9ad00b9f80b45e041516998a274",
+                "created_at": 1797098571
+              },
+              "runtime": {
+                "id": 16631205934,
+                "name": "prp-oci-runtime-review-49007151814-1",
+                "zip_digest": "sha256:6f56b06ac630c563a68ecf668168f9d50be47f9890d3b93a33a2f530a446e35d",
+                "size": 1401,
+                "run_id": 49007151814,
+                "attempt": 1,
+                "head": "9f1d0fb7dda5f9ad00b9f80b45e041516998a274",
+                "created_at": 1797098687
+              }
+            }
+          }
+          JSON
+      - name: Execute original typed intake on actual archived bytes (offline)
+        run: |
+          set -Eeuo pipefail
+          d="$RUNNER_TEMP/prp-exact-intake-replay"
+          python3 app/scripts/staging_ci_oci_review_intake.py --policy "$d/policy.json" --images "$d/images.zip" --descriptors "$d/descriptors.zip" --runtime "$d/runtime.zip" > "$d/intake.json"
+          python3 - "$d" <<'PY'
+          import json, sys
+          from pathlib import Path
+          d = Path(sys.argv[1])
+          x = json.loads((d / "intake.json").read_text())
+          assert x["state"] == "CI_REVIEW_ONLY"
+          assert x["candidate_head"] == "9f1d0fb7dda5f9ad00b9f80b45e041516998a274" and x["tree"] == "058cc32e2e0603da47409abde4661fdc5940d177"
+          assert x["schema"] == 31 and x["run_id"] == 49007151814 and x["artifact_attempt"] == 1
+          assert all(x[k] is True for k in ("provider_zip_bytes_match", "descriptor_bytes_match", "runtime_receipt_correlated"))
+          assert all(x[k] is False for k in ("source_authenticated", "full_ci_verified", "layer_bytes_verified", "registry_manifest_verified", "runtime_verified", "stage_verified", "business_uat_verified", "release_eligible", "deployment_authorized", "production_authorized", "live_verified"))
+          policy = json.loads((d / "policy.json").read_text())
+          policy["artifacts"]["images"]["attempt"] = 2
+          (d / "wrong-attempt.json").write_text(json.dumps(policy))
+          print("ACTUAL_TYPED_OCI_INTAKE=PASS_CI_ONLY")
+          PY
+          if python3 app/scripts/staging_ci_oci_review_intake.py --policy "$d/wrong-attempt.json" --images "$d/images.zip" --descriptors "$d/descriptors.zip" --runtime "$d/runtime.zip" >/dev/null 2>&1; then
+            echo "MIXED_ATTEMPT_ACCEPTED"; exit 1
+          fi
+          echo "MIXED_ATTEMPT_REJECTED=PASS"
+      - name: Retain sanitized offline review result
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: prp-ci-exact-intake-review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/prp-exact-intake-replay/intake.json
+          retention-days: 7
+          if-no-files-found: error
