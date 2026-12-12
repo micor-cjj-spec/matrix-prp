@@ -1,0 +1,7 @@
+# V31 same-schema rollback review (PR #501 only)
+
+This is a disposable runner rehearsal, not a production rollback policy. Prior artifact 16626269172, run 48998263351 attempt 1, exact checkout f6c6abee715c2527231ce942bb3a9ae69528f66a, is pinned to the independently reviewed provider ZIP SHA256 and exact inner archive/config identities. It expires 2026-12-13T16:36:20Z. Missing or expired bytes block this rehearsal; never rebuild a substitute. The pinned fetch runs only for same-repository PR #501, grants the OCI job actions:read, and does not pass a token to the runtime script. A durable future release must supply a separately reviewed retained exact artifact pair; this temporary pin is not a release policy.
+
+On the already restored synthetic V31 clone, the old → new → old app pair is loaded/recreated without rebuilding or pulling. Verify the same database container/config/volume, V31 and zero migration failures before and after each phase, health/SPA/wrong host/wrong API path, cross-owner FK rejection, seeded business rows and ordered Flyway history, and unchanged source data. Record all six app container identities and the bound restore receipt SHA256. Only seeded business and migration parity is claimed after startup; no full post-start DB parity, live UAT, resource admission, registry provenance or production approval is asserted.
+
+No change to schema, shared environment, publication hold or production release controller.

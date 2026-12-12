@@ -209,5 +209,10 @@ with (directory / "V31-RESTORE-REVIEW.json").open("x", encoding="utf-8") as f:
     f.write("\n")
 PY
 echo "CI_POPULATED_V31_BACKUP_RESTORE_EXACT_OCI=PASS_CI_ONLY"
-echo "PREVIOUS_APPLICATION_ROLLBACK_VERIFIED=FALSE"
+if [[ "${PRP_CI_V31_ROLLBACK_REQUIRED:-}" == YES ]]; then
+  source ./ci_v31_rollback_review.sh
+  run_v31_rollback
+else
+  echo "PREVIOUS_APPLICATION_ROLLBACK_VERIFIED=FALSE"
+fi
 echo "SHARED_STAGE_VERIFIED=FALSE"

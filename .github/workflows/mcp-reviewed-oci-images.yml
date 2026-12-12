@@ -21,6 +21,7 @@ on:
       - "app/deploy/mcp-staging/ci_export_review_oci_images.sh"
       - "app/deploy/mcp-staging/smoke_disposable.sh"
       - "app/deploy/mcp-staging/ci_v31_restore_review.sh"
+      - "app/deploy/mcp-staging/ci_v31_rollback_review.sh"
       - "app/deploy/mcp-staging/verify_oci_migration_jar.py"
       - "app/deploy/mcp-staging/test_verify_oci_migration_jar.py"
       - "app/deploy/mcp-staging/live_v2_artifact_readonly.py"
@@ -48,6 +49,7 @@ on:
       - "app/deploy/mcp-staging/ci_export_review_oci_images.sh"
       - "app/deploy/mcp-staging/smoke_disposable.sh"
       - "app/deploy/mcp-staging/ci_v31_restore_review.sh"
+      - "app/deploy/mcp-staging/ci_v31_rollback_review.sh"
       - "app/deploy/mcp-staging/verify_oci_migration_jar.py"
       - "app/deploy/mcp-staging/test_verify_oci_migration_jar.py"
       - "app/deploy/mcp-staging/live_v2_artifact_readonly.py"
@@ -60,6 +62,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: prp-review-oci-${{ github.ref }}
@@ -80,6 +83,7 @@ jobs:
           bash -n app/deploy/mcp-staging/ci_export_review_oci_images.sh
           bash -n app/deploy/mcp-staging/smoke_disposable.sh
           bash -n app/deploy/mcp-staging/ci_v31_restore_review.sh
+          bash -n app/deploy/mcp-staging/ci_v31_rollback_review.sh
           if env -u GITHUB_ACTIONS bash app/deploy/mcp-staging/ci_v31_restore_review.sh; then
             echo "V31 restore must reject non-CI execution" >&2; exit 1
           else
@@ -116,13 +120,36 @@ jobs:
           path: ${{ runner.temp }}/prp-reviewed-oci-descriptors/
           retention-days: 7
           if-no-files-found: error
+      - name: Fetch the pinned previous V31 CI-only archive (PR 501 rehearsal)
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 501 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/personal-os-v31-main-promotion-20261127' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          d="$RUNNER_TEMP/prp-v31-rollback-input"
+          mkdir -m 700 "$d"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --max-time 180 --max-filesize 234944495 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'Accept: application/vnd.github+json' \
+            'https://api.github.com/repos/micor-cjj-spec/matrix-prp/actions/artifacts/16626269172/zip' \
+            -o "$d/previous.zip"
+          test "$(stat -c %s "$d/previous.zip")" = 234944495
+          echo 'a2f1acc00d18ea20bc5d9893c9f6509b1fbe0f8383d636bcca5dddce500de90f  previous.zip' | (cd "$d" && sha256sum --check --status)
       - name: Load exact reviewed OCI archives and exercise disposable runtime and V31 restore (no rebuild)
         id: exact_runtime
+        env:
+          PRP_CI_V31_ROLLBACK_REQUIRED: ${{ (github.event_name == 'pull_request' && github.event.pull_request.number == 501 && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'feat/personal-os-v31-main-promotion-20261127') && 'YES' || 'NO' }}
         run: |
           bash app/deploy/mcp-staging/smoke_disposable.sh --review-archive
           if [[ "$(node -p "Math.max(...require('./app/deploy/migration-policy.json').rules.map(r => r.version))")" == 31 ]]; then
             test -s "$RUNNER_TEMP/prp-reviewed-oci-runtime/V31-RESTORE-REVIEW.json"
             echo "v31_restore_required=true" >> "$GITHUB_OUTPUT"
+            if [[ "$PRP_CI_V31_ROLLBACK_REQUIRED" == YES ]]; then
+              test -s "$RUNNER_TEMP/prp-reviewed-oci-runtime/V31-ROLLBACK-REVIEW.json"
+              echo "v31_rollback_required=true" >> "$GITHUB_OUTPUT"
+            fi
           fi
       - name: Upload exact exported-image runtime review (CI only)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -138,5 +165,14 @@ jobs:
         with:
           name: prp-v31-restore-review-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/prp-reviewed-oci-runtime/V31-RESTORE-REVIEW.json
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload same-schema V31 application rollback review (CI only)
+        if: steps.exact_runtime.outputs.v31_rollback_required == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: prp-v31-rollback-review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/prp-reviewed-oci-runtime/V31-ROLLBACK-REVIEW.json
           retention-days: 7
           if-no-files-found: error

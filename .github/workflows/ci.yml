@@ -466,6 +466,7 @@ jobs:
     uses: ./.github/workflows/mcp-reviewed-oci-images.yml
     permissions:
       contents: read
+      actions: read
 
   mcp-integrated-first-party-nginx:
     uses: ./.github/workflows/mcp-first-party-nginx-route-review.yml
