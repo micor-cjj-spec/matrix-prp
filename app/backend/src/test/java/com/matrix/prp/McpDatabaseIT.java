@@ -270,6 +270,84 @@ class McpDatabaseIT {
     }
 
     @Test
+    void simultaneousWellnessConfirmationsCreateOneMealAndOneResult() throws Exception {
+        String password = "synthetic-mcp-health-concurrency-2026";
+        var owner = createUser(password);
+        var stranger = createUser("another-synthetic-health-password");
+        as(owner);
+        var draft = drafts.prepareWellnessFromMcp("meal", 0L, java.util.Map.of("meal",
+            java.util.Map.of("mealDate", "2026-10-11", "mealType", "SNACK",
+                "note", "Synthetic concurrency regression",
+                "items", List.of(
+                    java.util.Map.of("name", "Synthetic item A", "grams", 100, "calories", 52),
+                    java.util.Map.of("name", "Synthetic item B", "grams", 50, "calories", 26)))),
+            McpDraftService.Kind.WELLNESS_CREATE);
+        String draftId = draft.draftId();
+        assertThat(drafts.review(draftId).status()).isEqualTo("PENDING");
+        assertThatThrownBy(() -> drafts.confirm(draftId))
+            .isInstanceOfSatisfying(ResponseStatusException.class,
+                e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM prp_wellness_meals WHERE user_id=?",
+            Integer.class, owner.id())).isZero();
+
+        as(stranger);
+        assertThatThrownBy(() -> drafts.approve(draftId, password))
+            .isInstanceOfSatisfying(ResponseStatusException.class,
+                e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
+        as(owner);
+        assertThat(drafts.approve(draftId, password).status()).isEqualTo("APPROVED");
+
+        var ready = new CountDownLatch(2);
+        var start = new CountDownLatch(1);
+        var pool = Executors.newFixedThreadPool(2);
+        long mealId;
+        try {
+            var action = (java.util.concurrent.Callable<McpDraftService.Result>) () -> {
+                as(owner);
+                try {
+                    ready.countDown();
+                    if (!start.await(10, TimeUnit.SECONDS))
+                        throw new IllegalStateException("Concurrent health test start timeout");
+                    return drafts.confirm(draftId);
+                } finally {
+                    SecurityContextHolder.clearContext();
+                }
+            };
+            var first = pool.submit(action);
+            var second = pool.submit(action);
+            assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            var one = first.get(30, TimeUnit.SECONDS);
+            var two = second.get(30, TimeUnit.SECONDS);
+            assertThat(one.saved()).isEqualTo(two.saved());
+            assertThat(one.alreadySaved() != two.alreadySaved()).isTrue();
+            mealId = one.saved().path("id").asLong();
+            assertThat(mealId).isPositive();
+        } finally {
+            start.countDown();
+            pool.shutdownNow();
+        }
+
+        // The transaction committed; a client that discarded its first response
+        // can read the consumed state and recover the stored result. This is
+        // service-level replay, not a real network-loss or ChatGPT UI test.
+        assertThat(drafts.review(draftId).status()).isEqualTo("CONSUMED");
+        var replay = drafts.confirm(draftId);
+        assertThat(replay.alreadySaved()).isTrue();
+        assertThat(replay.saved().path("id").asLong()).isEqualTo(mealId);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM prp_wellness_meals WHERE user_id=?",
+            Integer.class, owner.id())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM prp_wellness_meal_items WHERE meal_id=?",
+            Integer.class, mealId)).isEqualTo(2);
+        as(stranger);
+        assertThatThrownBy(() -> drafts.confirm(draftId))
+            .isInstanceOfSatisfying(ResponseStatusException.class,
+                e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM prp_wellness_meals WHERE user_id=?",
+            Integer.class, stranger.id())).isZero();
+    }
+
+    @Test
     void rejectedDraftCannotWriteAndFailedPasswordsPersist() {
         String password = "mcp-invalid-test-2026";
         UserAccount owner = createUser(password);
