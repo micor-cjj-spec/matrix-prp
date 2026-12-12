@@ -17,9 +17,12 @@ class SchedulerTests(unittest.TestCase):
         self.assertFalse(s.valid_lease(b'{"version":1,"version":1,"issuedAt":100,"expiresAt":200}', 150))
         self.assertFalse(s.valid_lease(raw(True, 200), 150))
 
-    def run_dispatch(self, *, enabled=(True, True), lock=True, idle=True, pending=True):
+    def run_dispatch(self, *, enabled=(True, True), lock=True, idle=True, pending=True,
+                     pins=True, accounts=True):
         with patch.object(s, "enabled", side_effect=enabled), \
              patch.object(s, "maintenance_lock", return_value=contextlib.nullcontext(lock)), \
+             patch.object(s, "runtime_pins", return_value=pins), \
+             patch.object(s, "accounts_idle", return_value=accounts), \
              patch.object(s, "units_idle", return_value=idle), \
              patch.object(s, "selector", return_value=pending), \
              patch.object(s, "cmd") as command:
@@ -38,6 +41,16 @@ class SchedulerTests(unittest.TestCase):
 
     def test_units_busy(self):
         value, command = self.run_dispatch(idle=False)
+        self.assertEqual(value, "BUSY")
+        command.assert_not_called()
+
+    def test_runtime_drift(self):
+        value, command = self.run_dispatch(pins=False)
+        self.assertEqual(value, "RUNTIME_DRIFT")
+        command.assert_not_called()
+
+    def test_accounts_busy(self):
+        value, command = self.run_dispatch(accounts=False)
         self.assertEqual(value, "BUSY")
         command.assert_not_called()
 

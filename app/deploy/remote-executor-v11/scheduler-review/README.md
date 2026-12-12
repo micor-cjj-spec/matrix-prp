@@ -43,3 +43,9 @@ unrestricted privileged execution or a bypass of release control from this PR.
 Acceptance: existing D evidence is reused. Test two distinct fresh sandbox jobs
 on one authorized scheduler window, signed results, expiration/revocation,
 idle cleanup and production continuity. No repeat of C.1/C.2/D one-shot tests.
+
+## E.2 offline admission implementation
+
+`task_grant.py` implements the signed grant envelope, exact target/task/scope binding, local policy intersection, immutable grant identity, atomic job/nonce reservation and quota, expiry and durable revocation. It does not install an approval key, attach to live ingress, perform host commands or cancel running jobs. The signature tests mock the verifier; real CMS uses the existing pinned-signature verifier and must be exercised with a separately provisioned approval key before live acceptance. A trusted ingress must bind the independently authenticated job manifest to the admission record, and the host dispatcher must recheck revocation and expiry at claim. The local allowlist is independent of the grant and must exclude release-lock management and production deployment. A one-time approved scope may authorize multiple jobs without a new interactive prompt for each. Grant issuance and authenticated request integration remain separate work.
+
+The scheduler additionally reuses the exact C.2 runtime file and unit pins, checks receiver/worker account idleness and absence of the handoff socket, and fails closed on pin drift. These checks complement the existing cooperative maintenance lock; they do not authorize host operations.

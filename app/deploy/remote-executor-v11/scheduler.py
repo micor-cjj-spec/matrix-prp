@@ -5,6 +5,8 @@ non-root Handoff unit. Receiver authentication and ledger claim remain unchanged
 """
 import contextlib
 import fcntl
+import hashlib
+import re
 import json
 import os
 from pathlib import Path
@@ -25,6 +27,16 @@ HANDOFF = "prp-remote-v11-handoff.service"
 WORKER = "prp-remote-executor-v11.service"
 RECEIVER = "prp-remote-v11"
 MAX_LEASE = 86400
+SOCKET = Path("/run/prp-remote-v11-handoff/worker.sock")
+SOURCE_PINS = {
+    "executor.py": "a18bc246e6050e97a0b9e3d2d9c459b7d595cb62c04a04d765e6448919fc4b35",
+    "protocol.py": "2dbc71f0e08133f7d96d2dcde1f98091689fd8c4fe98fc556b70e0d3c3f6c379",
+    "bridge.py": "9c41fe75a5a7766507a7a5659e26404668ebfccc133e409f7abd0048e0c5aa88",
+}
+UNIT_PINS = {
+    WORKER: "eb1c1de053214575068b7fd5d136f128a46efe4e",
+    HANDOFF: "c69c5025fd99fb99a7cf462061ca4be2c9e7fcf8",
+}
 GATES = {
     "receiver.enabled": b"PRP_STAGING_RECEIVER_V11\n",
     "worker.enabled": b"PRP_STAGING_WORKER_V11\n",
@@ -107,6 +119,50 @@ def cmd(*args, timeout=10):
                           timeout=timeout, cwd="/", env=ENV).stdout.strip()
 
 
+def runtime_pins():
+    # Exact bytes from the accepted C.2 target, not a floating checkout.
+    try:
+        if {item.name for item in SOURCE.iterdir()} != set(SOURCE_PINS):
+            return False
+        for name, digest in SOURCE_PINS.items():
+            path = SOURCE / name
+            # Existing installation may use 0444 or 0644, never writable by
+            # another UID. root_file also checks ancestor trust and hardlinks.
+            mode = stat.S_IMODE(path.lstat().st_mode)
+            if mode not in (0o444, 0o644):
+                return False
+            if hashlib.sha256(root_file(path, mode, 1024 * 1024)).hexdigest() != digest:
+                return False
+        for name, digest in UNIT_PINS.items():
+            path = Path("/etc/systemd/system") / name
+            mode = stat.S_IMODE(path.lstat().st_mode)
+            if mode not in (0o444, 0o644):
+                return False
+            data = root_file(path, mode, 32768)
+            blob = b"blob " + str(len(data)).encode("ascii") + b"\0" + data
+            if hashlib.sha1(blob).hexdigest() != digest:
+                return False
+        return True
+    except (OSError, RuntimeError):
+        return False
+
+
+def accounts_idle():
+    ids = {pwd.getpwnam(name).pw_uid for name in
+           (RECEIVER, "prp-remote-worker-v11")}
+    if os.path.lexists(SOCKET):
+        return False
+    for path in Path("/proc").glob("[0-9]*/status"):
+        try:
+            data = path.read_text()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        match = re.search(r"^Uid:\s+(.+)$", data, re.M)
+        if match and ids.intersection(map(int, match[1].split())):
+            return False
+    return True
+
+
 def units_idle():
     for unit in (HANDOFF, WORKER):
         fields = cmd("/usr/bin/systemctl", "show", unit,
@@ -162,12 +218,16 @@ def dispatch_once():
     with maintenance_lock() as acquired:
         if not acquired:
             return "BUSY"
-        if not units_idle():
+        if not runtime_pins():
+            return "RUNTIME_DRIFT"
+        if not units_idle() or not accounts_idle():
             return "BUSY"
         if not selector():
             return "IDLE"
-        if not enabled() or not units_idle():
+        if not enabled() or not units_idle() or not accounts_idle():
             return "DISABLED_OR_BUSY"
+        if not runtime_pins():
+            return "RUNTIME_DRIFT"
         # Fixed argv. The worker independently claims an authenticated VERIFIED
         # job and validates its expiry. No shell, caller arguments or sudo path.
         cmd("/usr/bin/systemctl", "start", HANDOFF, timeout=270)
