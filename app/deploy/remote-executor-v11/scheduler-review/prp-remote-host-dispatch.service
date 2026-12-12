@@ -1,0 +1,17 @@
+[Unit]
+Description=PRP host task fixed-operation dispatcher (review only)
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/matrix-prp-remote-host-v1
+PrivateTmp=yes
+TimeoutStartSec=150s
+TimeoutStopSec=10s
+KillMode=control-group
+ExecStart=/usr/bin/python3 -I -B /opt/matrix-prp-remote-host-v1/dispatch-entry.py
