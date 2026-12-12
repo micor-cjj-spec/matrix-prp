@@ -215,7 +215,8 @@ try:
     mysql_id = compose("current", "ps", "-q", "mysql")
     for _ in range(100):
         try:
-            if sql("SELECT 1") == "1":
+            if (run("docker", "inspect", "-f", "{{.State.Health.Status}}", mysql_id) == "healthy"
+                    and sql("SELECT 1") == "1"):
                 break
         except RuntimeError:
             pass
@@ -250,6 +251,14 @@ finally:
     phase = "cleanup"
     try:
         compose("current", "down", "--volumes", "--remove-orphans")
+        result["cleanup_verified"] = True
+        for kind in ("ps", "volume", "network"):
+            args = ["docker", kind, "-aq"] if kind == "ps" else ["docker", kind, "ls", "-q"]
+            assert not run(*args, "--filter", "label=com.docker.compose.project=" + project)
+    except Exception:
+        result["cleanup_verified"] = False
+        result["result"] = "FAILED_OR_INCOMPLETE"
+        raise
     finally:
         stop.set()
         thread.join(timeout=10)
