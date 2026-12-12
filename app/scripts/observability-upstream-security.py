@@ -13,6 +13,8 @@ GROUPS = {
         # Official per-architecture Docker Hub regular images (not distroless).
         "prometheus-patch": "prom/prometheus-linux-amd64:v3.13.6",
         "prometheus-latest-patch": "prom/prometheus-linux-amd64:v3.13.7",
+        # New stable minor series, comparison only; no production replacement.
+        "prometheus-stable-minor": "prom/prometheus-linux-amd64:v3.17.0",
     },
     "grafana": {
         "grafana-patch": "grafana/grafana:13.3.3",
