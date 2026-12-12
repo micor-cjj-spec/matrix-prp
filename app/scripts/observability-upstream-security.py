@@ -26,6 +26,8 @@ GROUPS = {
     },
     "supporting": {
         "alertmanager": "quay.io/prometheus/alertmanager:v0.28.1",
+        "alertmanager-stable": "prom/alertmanager:v0.35.1",
+        "blackbox-stable": "prom/blackbox-exporter-linux-amd64:v0.30.0",
         "blackbox": "quay.io/prometheus/blackbox-exporter@sha256:ea1c7aa3ef3f307cd03e85f34abb604478ccb90b567fc690da0cd9776da76b13",
     },
     "logs": {
