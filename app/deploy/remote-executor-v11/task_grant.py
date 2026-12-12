@@ -7,10 +7,11 @@ controller only; never expose its DB or revoke method to a caller.
 """
 import hashlib
 import sqlite3
+import uuid
 from contextlib import closing
 
 from protocol import (canonical, parse, exact, integer, require, uuid4_text,
-                      digest, cms_verify)
+                      digest, cms_verify, validate_job)
 
 MAX_GRANT_SECONDS = 86400
 MAX_JOBS = 64
@@ -82,6 +83,30 @@ def validate_binding(binding, grant, now, policy):
     require(entry in scope and entry in policy, "out of scope or denied by local policy")
 
 
+def validate_bound_job(binding, job, now):
+    """Bind approval to actual canonical job bytes, not an asserted digest."""
+    if binding["target"] == "prp-staging":
+        validate_job(job, now)
+        manifest = job["manifest"]
+        require(binding["resource"] == "sandbox", "sandbox resource mismatch")
+    else:
+        exact(job, "version jobId nonce issuedAt expiresAt manifest manifestSha256")
+        require(type(job["version"]) is int and job["version"] == 1, "wrong host job version")
+        integer(job["issuedAt"], now - 300, now + 15)
+        integer(job["expiresAt"], now + 1, job["issuedAt"] + 300)
+        manifest = job["manifest"]
+        exact(manifest, "target operation resource timeoutSeconds")
+        integer(manifest["timeoutSeconds"], 1, 120)
+        require(manifest["resource"] == binding["resource"], "host resource mismatch")
+        scope_item(manifest["target"], {k: manifest[k] for k in ("operation", "resource")})
+    require(all(job[k] == binding[k] for k in ("jobId", "nonce", "manifestSha256")),
+            "job binding mismatch")
+    require(manifest["target"] == binding["target"] and
+            manifest["operation"] == binding["operation"], "manifest scope mismatch")
+    require(hashlib.sha256(canonical(manifest)).hexdigest() == binding["manifestSha256"],
+            "actual manifest digest mismatch")
+
+
 class GrantStore:
     """Durable reservation/revocation; no retries or credit refund on failure.
 
@@ -98,14 +123,47 @@ class GrantStore:
             con.execute("""CREATE TABLE IF NOT EXISTS reservations (
                 job_id TEXT PRIMARY KEY, nonce TEXT UNIQUE NOT NULL,
                 grant_id TEXT NOT NULL, manifest_digest TEXT NOT NULL)""")
+            con.execute("""CREATE TABLE IF NOT EXISTS admitted_jobs (
+                id TEXT PRIMARY KEY, binding BLOB NOT NULL, job BLOB NOT NULL,
+                grant BLOB NOT NULL, state TEXT NOT NULL, claim TEXT,
+                result BLOB, updated INTEGER NOT NULL)""")
+            con.execute("""CREATE TABLE IF NOT EXISTS lifecycle_events (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL,
+                state TEXT NOT NULL, recorded INTEGER NOT NULL)""")
 
-    def revoke(self, grant_id):
+    def revoke(self, grant_id, clock=None):
         uuid4_text(grant_id)
         with closing(sqlite3.connect(self.path, timeout=5)) as con, con:
             con.execute("BEGIN IMMEDIATE")
             con.execute("INSERT OR IGNORE INTO revoked VALUES (?)", (grant_id,))
+            # Only trusted local code may revoke. Do not falsely declare an
+            # executing job cancelled before its process has actually stopped.
+            import time
+            now = int((clock or time.time)())
+            rows = con.execute("""SELECT j.id,j.state FROM admitted_jobs j
+                JOIN reservations r ON r.job_id=j.id WHERE r.grant_id=?
+                AND j.state IN ('QUEUED','RUNNING')""", (grant_id,)).fetchall()
+            for jid, state in rows:
+                self._transition(con, jid,
+                                 "CANCELLED" if state == "QUEUED" else "CANCEL_REQUESTED",
+                                 now)
 
     def reserve(self, signed, pinned_approver, binding, policy, clock):
+        """Legacy admission-only record; not dispatchable without actual job."""
+        return self._reserve(signed, pinned_approver, binding, policy, clock, None)
+
+    def reserve_job(self, signed, pinned_approver, binding, job, policy, clock):
+        """Trusted ingress supplies an independently authenticated complete job."""
+        require(type(job) is dict, "actual job required")
+        return self._reserve(signed, pinned_approver, binding, policy, clock, job)
+
+    @staticmethod
+    def _transition(con, jid, state, now):
+        con.execute("UPDATE admitted_jobs SET state=?,updated=? WHERE id=?", (state, now, jid))
+        con.execute("INSERT INTO lifecycle_events(job_id,state,recorded) VALUES (?,?,?)",
+                    (jid, state, now))
+
+    def _reserve(self, signed, pinned_approver, binding, policy, clock, job):
         # Verify cryptographic approval before the transaction, then recheck
         # expiry after obtaining the write lock. Clock is trusted local time.
         grant = open_grant(signed, pinned_approver, int(clock()))
@@ -113,7 +171,10 @@ class GrantStore:
         gid = grant["grantId"]
         with closing(sqlite3.connect(self.path, timeout=5)) as con, con:
             con.execute("BEGIN IMMEDIATE")
-            validate_binding(binding, grant, int(clock()), policy)
+            now = int(clock())
+            validate_binding(binding, grant, now, policy)
+            if job is not None:
+                validate_bound_job(binding, job, now)
             require(con.execute("SELECT 1 FROM revoked WHERE id=?", (gid,)).fetchone()
                     is None, "grant revoked")
             con.execute("INSERT OR IGNORE INTO grants VALUES (?,?)", (gid, fingerprint))
@@ -128,4 +189,94 @@ class GrantStore:
                             (binding["jobId"], binding["nonce"], gid, binding["manifestSha256"]))
             except sqlite3.IntegrityError:
                 require(False, "duplicate job or nonce")
+            if job is not None:
+                con.execute("INSERT INTO admitted_jobs VALUES (?,?,?,?,?,?,?,?)",
+                            (binding["jobId"], canonical(binding), canonical(job),
+                             canonical(grant), "QUEUED", None, None, now))
+                con.execute("INSERT INTO lifecycle_events(job_id,state,recorded) VALUES (?,?,?)",
+                            (binding["jobId"], "QUEUED", now))
         return binding["jobId"]
+
+    @staticmethod
+    def _record(con, jid):
+        uuid4_text(jid)
+        row = con.execute("""SELECT binding,job,grant,state,claim,result,updated
+                             FROM admitted_jobs WHERE id=?""", (jid,)).fetchone()
+        require(row is not None, "unknown admitted job")
+        return row
+
+    def claim(self, jid, policy, clock):
+        """Atomically recheck current scope, expiry and revocation at claim.
+        Only trusted controller invokes this; a claim does not launch a process.
+        A lost claim is never automatically replayed.
+        """
+        with closing(sqlite3.connect(self.path, timeout=5)) as con, con:
+            con.execute("BEGIN IMMEDIATE")
+            binding_raw, job_raw, grant_raw, state, _, _, _ = self._record(con, jid)
+            if state != "QUEUED":
+                return None
+            binding, job, grant = map(parse, (binding_raw, job_raw, grant_raw))
+            now = int(clock())
+            if con.execute("SELECT 1 FROM revoked WHERE id=?", (grant["grantId"],)).fetchone():
+                self._transition(con, jid, "CANCELLED", now)
+                return None
+            if now >= min(grant["expiresAt"], job["expiresAt"]):
+                self._transition(con, jid, "EXPIRED", now)
+                return None
+            validate_binding(binding, grant, now, policy)
+            validate_bound_job(binding, job, now)
+            row = con.execute("""SELECT r.nonce,r.grant_id,r.manifest_digest,g.digest
+                FROM reservations r JOIN grants g ON g.id=r.grant_id WHERE r.job_id=?""",
+                              (jid,)).fetchone()
+            require(row == (binding["nonce"], grant["grantId"], binding["manifestSha256"],
+                            hashlib.sha256(canonical(grant)).hexdigest()), "admission drift")
+            token = uuid.uuid4().hex
+            con.execute("UPDATE admitted_jobs SET claim=? WHERE id=?", (token, jid))
+            self._transition(con, jid, "RUNNING", now)
+            return {"job": job, "binding": binding, "claim": token}
+
+    def cancel(self, jid, clock):
+        """Trusted local cancellation intent; running process needs real reaping."""
+        with closing(sqlite3.connect(self.path, timeout=5)) as con, con:
+            con.execute("BEGIN IMMEDIATE")
+            state = self._record(con, jid)[3]
+            next_state = {"QUEUED": "CANCELLED", "RUNNING": "CANCEL_REQUESTED"}.get(state)
+            if next_state:
+                self._transition(con, jid, next_state, int(clock()))
+            return next_state or state
+
+    def finish(self, jid, claim, state, result, clock):
+        """Record a trusted runner's outcome, never accept caller's success claim.
+
+        CANCELLED requires a prior cancellation request and a trusted runner
+        that has actually reaped the entire task. Uncertain outcomes stay
+        RECONCILE_REQUIRED. This offline API does not itself stop processes.
+        """
+        with closing(sqlite3.connect(self.path, timeout=5)) as con, con:
+            con.execute("BEGIN IMMEDIATE")
+            row = self._record(con, jid)
+            require(row[3] in ("RUNNING", "CANCEL_REQUESTED") and
+                    type(claim) is str and row[4] == claim, "invalid active claim")
+            require(state in ("SUCCEEDED", "FAILED", "TIMED_OUT", "CANCELLED",
+                              "RECONCILE_REQUIRED"), "invalid terminal state")
+            if state == "RECONCILE_REQUIRED":
+                require(result is None, "uncertain result must be null")
+            else:
+                exact(result, "exitCode summary")
+                integer(result["exitCode"], -255, 255)
+                require(type(result["summary"]) is str and
+                        len(canonical(result)) <= 16384, "invalid result")
+                require((result["exitCode"] == 0) == (state == "SUCCEEDED"), "exit mismatch")
+            if state == "CANCELLED":
+                require(row[3] == "CANCEL_REQUESTED", "cancel not requested")
+            con.execute("UPDATE admitted_jobs SET result=? WHERE id=?",
+                        (canonical(result) if result is not None else None, jid))
+            self._transition(con, jid, state, int(clock()))
+
+    def status(self, jid):
+        """Trusted local snapshot; no claim token, raw job, grant or script."""
+        with closing(sqlite3.connect(self.path, timeout=5)) as con:
+            row = self._record(con, jid)
+            return {"jobId": jid, "state": row[3], "updated": row[6],
+                    "result": parse(row[5]) if row[5] is not None else None}
+
