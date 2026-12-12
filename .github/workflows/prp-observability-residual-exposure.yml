@@ -1,0 +1,91 @@
+name: PRP observability residual exposure evidence
+on:
+  pull_request:
+    branches:
+      - 'feat/observability-v1-consolidated-20261212'
+    paths:
+      - '.github/workflows/prp-observability-residual-exposure.yml'
+permissions:
+  contents: read
+jobs:
+  alertmanager-binary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Inspect exact official binaries without executing them
+        run: |
+          set -Eeuo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          work="$(mktemp -d)"
+          c=""
+          trap 'if [ -n "$c" ]; then docker rm -v "$c" >/dev/null; fi; rm -rf "$work"' EXIT
+          ref=prom/alertmanager@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
+          docker pull --platform linux/amd64 "$ref"
+          test "$(docker image inspect -f '{{.Id}}' "$ref")" = sha256:c14aca9b65c86309c47748a2f3645ec1379a50c91878963c90f62125376cb256
+          c="$(docker create "$ref")"
+          for bin in alertmanager amtool; do
+            docker cp "$c:/bin/$bin" "$work/$bin"
+            sha256sum "$work/$bin"
+            go version -m "$work/$bin" > "$work/$bin.buildinfo"
+            grep -E 'golang.org/x/net[[:space:]]+v0.61.0' "$work/$bin.buildinfo"
+          done
+          export GOBIN="$work/tools" GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          go version -m "$GOBIN/govulncheck"
+          for bin in alertmanager amtool; do
+            "$GOBIN/govulncheck" -mode=binary -scan=symbol -format=json "$work/$bin" > "$work/$bin.json"
+            python3 - "$work/$bin.json" "$bin" <<'PY'
+          import json,sys
+          raw=open(sys.argv[1]).read(); dec=json.JSONDecoder(); objects=[]
+          while raw.strip():
+              raw=raw.lstrip(); obj,end=dec.raw_decode(raw); objects.append(obj); raw=raw[end:]
+          assert any("config" in o for o in objects), "scanner config missing"
+          assert any("progress" in o for o in objects), "scanner progress missing"
+          osvs=[o["osv"] for o in objects if "osv" in o]
+          findings=[o["finding"] for o in objects if "finding" in o]
+          target="GO-2026-6860"
+          matched=[f for f in findings if f.get("osv")==target]
+          print("OBS_AM_OSV_PRESENT="+str(any(o.get("id")==target for o in osvs)))
+          for f in matched:
+              print("OBS_AM_FINDING="+json.dumps(f,sort_keys=True))
+          symbols=sorted({frame.get("function") for f in matched for frame in f.get("trace",[]) if frame.get("function") and frame.get("package")=="golang.org/x/net/html"})
+          print("OBS_AM_SYMBOL_EVIDENCE="+sys.argv[2]+"|"+json.dumps(symbols))
+          print("OBS_AM_BINARY_ANALYSIS=EVIDENCE_ONLY; NO_RISK_WAIVER")
+          PY
+          done
+  alloy-boundary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Extend exact P5 harness with socket observation
+        run: |
+          set -Eeuo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          base=fb144920b0befbabcf86fbc8a38dc690a469f203
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          git archive "$base" app/observability/p5 | tar -x -C "$work"
+          cd "$work/app/observability/p5"
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+          p=Path("ci_logs.py")
+          raw=p.read_bytes()
+          print("OBS_P5_SOURCE_SHA256="+hashlib.sha256(raw).hexdigest())
+          config=Path("config.alloy").read_text()
+          assert config.count("loki.source.file ")==1 and config.count("loki.write ")==1
+          assert "otelcol." not in config and "receiver." not in config
+          source=raw.decode()
+          anchor='            for name in created:\n                state = inspect(name)["State"]'
+          assert source.count(anchor)==1
+          lines=["# Observe actual listening sockets from the container network namespace.","alloy = inspect(names[\"alloy\"])","pid = alloy[\"State\"][\"Pid\"]","check(isinstance(pid,int) and pid>1,\"alloy-pid\")","listeners=[]","for table in (\"tcp\",\"tcp6\",\"udp\",\"udp6\"):","    data=run(\"sudo\",\"cat\",f\"/proc/{pid}/net/{table}\")","    for row in data.splitlines()[1:]:","        fields=row.split()","        if table.startswith(\"tcp\") and fields[3]!=\"0A\":","            continue","        if table.startswith(\"udp\") and fields[3]!=\"07\":","            continue","        addr,port=fields[1].split(\":\")","        listeners.append((table,addr,int(port,16)))","print(\"OBS_ALLOY_LISTENERS=\"+json.dumps(sorted(listeners)),flush=True)","# Docker internal DNS is 127.0.0.11, not a collector service.","actual=[x for x in listeners if not (x[1]==\"0B00007F\" and x[0] in (\"tcp\",\"udp\"))]","check(actual==[(\"tcp\",\"0100007F\",12345)],\"alloy-loopback-only-listener\")","check(not alloy[\"HostConfig\"][\"PortBindings\"],\"alloy-no-published-port\")","print(\"OBS_ALLOY_EXPOSURE=FIXTURE_ONLY; NO_RISK_WAIVER\",flush=True)"]
+          block="\n".join("            "+line for line in lines)+"\n"
+          result=source.replace(anchor,block+anchor)
+          compile(result,str(p),"exec")
+          p.write_text(result)
+          PY
+          PYTHONDONTWRITEBYTECODE=1 python3 ci_logs.py
