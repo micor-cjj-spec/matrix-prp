@@ -112,3 +112,79 @@ class S6StatusTests(unittest.TestCase):
         report = build_review(bundle, projection(), s6_observation=self.obs, s6_now=NOW)
         self.assertEqual(report["s6_status"]["production_release_state"], "BLOCKED")
         self.assertFalse(report["production_authorized"])
+
+
+class S6CrossEvidenceTests(unittest.TestCase):
+    def combined(self, change=None, s6_offset=0):
+        from test_staging_build_evidence import snapshot, TREE
+        from test_staging_runtime_evidence import runtime, NOW as CLOCK
+        from test_staging_database_evidence import database
+        from test_staging_oci_evidence import fixture as oci_fixture
+        bundle = fixture(True)
+        names, build = snapshot()
+        rt = runtime()
+        c, expected, raw, o = oci_fixture()
+        c.update(tree=TREE, schema=bundle["candidate"]["schema"])
+        for phase in ("before", "after"):
+            o[phase]["candidate"] = dict(c)
+            o[phase]["observed_at"] = rt[phase]["observed_at"]
+            for service in ("backend", "gateway"):
+                rt[phase]["services"][service]["config_digest"] = expected[service]["config_digest"]
+        obs = observation({"candidate": bundle["candidate"]})
+        obs.update(tree=TREE, observed_at=CLOCK-1+s6_offset)
+        for service in ("backend", "gateway"):
+            obs["services"][service].update(
+                config_digest=expected[service]["config_digest"],
+                manifest_digest=expected[service]["manifest_digest"])
+        oci = {"candidate_tree": TREE, "expected": expected, "raw_bytes": raw, "runtime": o}
+        if change:
+            change(bundle, build, rt, oci, obs)
+        return build_review(bundle, projection(), build_snapshot=build, expected_jobs=names,
+                            now=CLOCK, runtime_snapshot=rt, runtime_now=CLOCK,
+                            database_snapshot=database(), database_now=CLOCK,
+                            oci_snapshot=oci, oci_now=CLOCK,
+                            s6_observation=obs, s6_now=CLOCK+s6_offset)
+
+    def test_exact_join_still_advisory(self):
+        r = self.combined()
+        self.assertTrue(r["offline_oci_uat_correlation"]["correlation_claimed"])
+        self.assertTrue(r["s6_status"]["candidate_correlation_claimed"])
+        self.assertFalse(r["s6_status"]["stage_verified"])
+        self.assertFalse(r["production_authorized"])
+        self.assertEqual(r["state"], "HELD")
+
+    def test_individually_consistent_but_different_config_ids(self):
+        def change(bundle, build, rt, oci, obs):
+            for phase in ("before", "after"):
+                rt[phase]["services"]["backend"]["config_digest"] = dg("f")
+        r = self.combined(change)
+        self.assertTrue(r["offline_runtime_review"]["runtime_correlation_claimed"])
+        self.assertTrue(r["offline_oci_review"]["runtime_correlation_claimed"])
+        self.assertIn("runtime:OCI_UAT_CONFIG_DIGEST_MISMATCH:backend", r["blockers"])
+        self.assertFalse(r["s6_status"]["candidate_correlation_claimed"])
+
+    def test_individually_fresh_but_different_observation_times(self):
+        def change(bundle, build, rt, oci, obs):
+            oci["runtime"]["before"]["observed_at"] -= 1
+        r = self.combined(change)
+        self.assertIn("runtime:OCI_UAT_OBSERVATION_TIME_MISMATCH", r["blockers"])
+        self.assertFalse(r["s6_status"]["candidate_correlation_claimed"])
+
+    def test_s6_clock_cannot_reuse_stale_individually_valid_observations(self):
+        r = self.combined(s6_offset=901)
+        self.assertIn("S6_OCI_UAT_OBSERVATION_STALE_OR_UNORDERED", r["s6_status"]["findings"])
+        self.assertFalse(r["s6_status"]["candidate_correlation_claimed"])
+
+    def test_s6_observation_must_follow_joined_after_receipt(self):
+        def change(bundle, build, rt, oci, obs):
+            obs["observed_at"] = rt["before"]["observed_at"]
+        r = self.combined(change)
+        self.assertIn("S6_OCI_UAT_OBSERVATION_STALE_OR_UNORDERED", r["s6_status"]["findings"])
+
+    def test_ci_inventory_run_conflict_invalidates_s6_build_correlation(self):
+        def change(bundle, build, rt, oci, obs):
+            bundle["evidence"]["ci"]["run_attempt"] = 2
+        r = self.combined(change)
+        self.assertIn("build:INVENTORY_CI_RUN_MISMATCH", r["blockers"])
+        self.assertFalse(r["offline_build_review"]["candidate_match_claimed"])
+        self.assertIn("S6_BUILD_CANDIDATE_UNBOUND", r["s6_status"]["findings"])

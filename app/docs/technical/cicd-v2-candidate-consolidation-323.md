@@ -92,3 +92,15 @@ a new domain-separated digest when this optional review is used. Legacy v1
 intake remains advisory and readable. No caller-supplied hash or identity
 claim becomes authenticated; no source signature or live gate is granted.
 Historical #448 code remains on its original branch; no branch deletion.
+
+## Cross-evidence correlation correction
+
+The combined P3.6 review joins already validated OCI and business-UAT
+before/after observations by the same observation time and exact per-service
+config digest. The legacy image field is not assumed to be a platform manifest.
+Two individually consistent but different observations cannot establish S6
+correlation. S6 rechecks the joined time window using its own evaluation clock
+and requires the S6 observation to follow the after observation. CI inventory
+run mismatch also invalidates the build correlation claim. The joined
+sanitized observations are included in the S6 binding; all remain assertions,
+not runtime authenticity or release authority.

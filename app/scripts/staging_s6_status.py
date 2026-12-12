@@ -102,6 +102,15 @@ def project_s6(report, observation, now):
     rt = report.get("offline_runtime_review")
     if not rt or not rt["runtime_correlation_claimed"]:
         findings.append("S6_BUSINESS_UAT_UNBOUND")
+    cross = report.get("offline_oci_uat_correlation")
+    if not cross or not cross["correlation_claimed"]:
+        findings.append("S6_OCI_UAT_CORRELATION_UNBOUND")
+    else:
+        before, after = (cross["observations"][phase] for phase in ("before", "after"))
+        # Re-evaluate the entire joined observation window against the S6 clock.
+        if not (0 <= now - before["oci_observed_at"] <= FRESH_SECONDS and
+                before["oci_observed_at"] <= after["oci_observed_at"] <= obs["observed_at"] <= now):
+            findings.append("S6_OCI_UAT_OBSERVATION_STALE_OR_UNORDERED")
     db = report.get("offline_database_review")
     if not db or not all(db["correlation_claimed"].values()):
         findings.append("S6_DATABASE_RESTORE_RISK_UNBOUND")
@@ -128,6 +137,7 @@ def project_s6(report, observation, now):
         "flyway_version_claimed": obs["flyway_version"],
         "flyway_failed_claimed": obs["flyway_failed"],
         "candidate_correlation_claimed": not findings,
+        "oci_uat_correlation": cross,
         "production_release_state": report["state"],
         "findings": sorted(set(findings + [
             "S6_SOURCE_AUTHENTICITY_NOT_ESTABLISHED",
