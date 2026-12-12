@@ -10,12 +10,16 @@ permissions:
 jobs:
   repair:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
         variant: [plugin-only, plugin-libc]
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - name: Build from exact upstream images with only the verified Prometheus bundle
         env:
           VARIANT: ${{ matrix.variant }}
@@ -77,6 +81,7 @@ jobs:
           fi
           test "$(docker image inspect -f '{{.Config.User}}' obs-slim-repair:ci)" = "$user"
           docker image inspect -f 'OBS_SLIM_REPAIR_IMAGE={{.Id}}' obs-slim-repair:ci
+          echo "OBS_DERIVED_GRAFANA_ID=$(docker image inspect -f '{{.Id}}' obs-slim-repair:ci)" >> "$GITHUB_ENV"
           docker run --rm --network none --entrypoint dpkg-query obs-slim-repair:ci -W libc6 libc-bin | tee "$work/versions"
           if [ "$VARIANT" = plugin-libc ]; then
             test "$(grep -cF 2.39-0ubuntu8.13 "$work/versions")" = 2
@@ -171,9 +176,11 @@ jobs:
           PY
       - name: Scan exact derived image archive without exclusions
         if: always()
+        env:
+          VARIANT: ${{ matrix.variant }}
         run: |
           set -Eeuo pipefail
-          docker image inspect obs-slim-repair:ci >/dev/null
+          test "$(docker image inspect -f '{{.Id}}' obs-slim-repair:ci)" = "$OBS_DERIVED_GRAFANA_ID"
           work="$(mktemp -d)"
           trap 'rm -rf "$work"' EXIT
           docker save obs-slim-repair:ci -o "$work/image.tar"
@@ -184,10 +191,120 @@ jobs:
           docker pull --platform linux/amd64 "$scanner"
           docker run --rm --cap-drop ALL --security-opt no-new-privileges --mount "type=bind,src=$work/image.tar,dst=/image.tar,readonly" "$scanner" image --input /image.tar --scanners vuln --severity HIGH,CRITICAL --ignorefile /dev/null --format json --timeout 7m --exit-code 0 > "$work/report.json"
           python3 - "$work/report.json" <<'PY'
-          import json,sys
+          import json,os,sys
           d=json.load(open(sys.argv[1]))
           assert d.get("Results"), "no scan targets"
           rows={(r.get("Target"),v.get("Severity"),v.get("VulnerabilityID"),v.get("PkgName"),v.get("InstalledVersion"),v.get("FixedVersion")) for r in d["Results"] for v in r.get("Vulnerabilities") or []}
           for row in sorted(rows,key=str): print("OBS_SLIM_FINDING="+json.dumps(row))
           print("OBS_SLIM_SCAN_ROWS="+str(len(rows))+"; EVIDENCE_ONLY")
+          if os.environ["VARIANT"]=="plugin-libc":
+              assert not rows,"patched image has remaining HIGH/CRITICAL findings"
           PY
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        if: matrix.variant == 'plugin-libc'
+        with:
+          python-version: '3.12'
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532
+        if: matrix.variant == 'plugin-libc'
+      - name: Full canonical P1-P4 regression using the same scanned local image
+        if: matrix.variant == 'plugin-libc'
+        run: |
+          set -Eeuo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(docker image inspect -f '{{.Id}}' obs-slim-repair:ci)" = "$OBS_DERIVED_GRAFANA_ID"
+          work="$(mktemp -d)"
+          tree="$work/canonical"
+          trap 'git worktree remove --force "$tree" || true; rm -rf "$work"' EXIT
+          git worktree add --detach "$tree" fb144920b0befbabcf86fbc8a38dc690a469f203
+          python3 - "$work" <<'PY'
+          import os,sys,subprocess
+          from pathlib import Path
+          w=Path(sys.argv[1])
+          def exact(path,sha):
+              ref="5b9437f0c809eede1b125df0dc23f56fc18a934c:"+path
+              assert subprocess.check_output(["git","rev-parse",ref],text=True).strip()==sha
+              return subprocess.check_output(["git","show",ref],text=True)
+          def rep(s,a,b):
+              assert s.count(a)==1,a
+              return s.replace(a,b)
+          local="obs-slim-repair:ci"
+          ident=os.environ["OBS_DERIVED_GRAFANA_ID"]
+          assert ident.startswith("sha256:") and len(ident)==71
+          slim="grafana/grafana@sha256:a407164a8b74c003eb78b3fd861c6a267fb802b704a4b628493ce4513ae792c1"
+          oldid="sha256:41a505309486f4fd8844eabc09d5b49d68f60279d7334d102a9d577f4ce4498e"
+          s=exact("app/scripts/observability-upstream-compatibility.py","b32fc8c1b7573e51e892f930dbc4f58196229957")
+          s=rep(s,slim,local)
+          s=rep(s,oldid,ident)
+          s=rep(s,'        run("docker", "pull", "--platform", "linux/amd64", ref)','        if ref != GRAF:\n            run("docker", "pull", "--platform", "linux/amd64", ref)')
+          s=rep(s,'or ref not in image["RepoDigests"]:', 'or (ref != GRAF and ref not in image["RepoDigests"]):')
+          inject='''    if path.name in ("ci_smoke.py","ci_capacity.py"):
+                  a='                cmd("docker", "pull", tag)'
+                  b='                if key != "grafana":\\n                    cmd("docker", "pull", tag)\\n                else:\\n                    require(cmd("docker","image","inspect","--format","{{.Id}}",tag)==os.environ["OBS_DERIVED_GRAFANA_ID"],"local-scanned-grafana")'
+                  source=replace_once(source,a,b)
+              if path.name=="ci_pilot.py":
+                  a='    tag = IMAGES[key]\\n    cmd("docker", "pull", tag)'
+                  b='    tag = IMAGES[key]\\n    if key=="grafana":\\n        require(cmd("docker","image","inspect","--format","{{.Id}}",tag)==os.environ["OBS_DERIVED_GRAFANA_ID"],"pilot-local-scanned-grafana")\\n        return tag\\n    cmd("docker", "pull", tag)'
+                  source=replace_once(source,a,b)
+                  source=replace_once(source,'cmd(*compose, "up", "-d", "--no-build")','cmd(*compose, "up", "-d", "--no-build", "--pull", "never")')
+                  a='            require(all(names), "pilot-compose-start")'
+                  source=replace_once(source,a,a+'\\n            require(cmd("docker","inspect","--format","{{.Image}}",names[1])==os.environ["OBS_DERIVED_GRAFANA_ID"],"pilot-running-scanned-image")')
+          '''
+          # Use exact source anchors; preserve forbidden plugin inventory by reading matching full-image metadata.
+          pilotold='''            disabled = set()
+                      for directory in bundled:
+                          metadata = json.loads(cmd("docker", "exec", names[1], "cat",
+                                                    "/usr/share/grafana/data/plugins-bundled/" + directory + "/plugin.json"))
+                          disabled.add(metadata["id"])
+          '''
+          pilotnew='''            disabled = set()
+                      full = "grafana/grafana@sha256:65d9af843625316b85b9cb89aad4c70f12db7238630a1cc7e66a20fc94205855"
+                      require(cmd("docker","image","inspect","--format","{{.Id}}",full)=="sha256:7628add99bd80e1bec855cf224dca2edc85194d63bbf6582c9324e61e19c5af1","pilot-full-plugin-reference")
+                      c = cmd("docker","create",full)
+                      try:
+                          with tempfile.TemporaryDirectory() as plugin_tmp:
+                              for directory in bundled:
+                                  destination = str(Path(plugin_tmp)/"plugin.json")
+                                  cmd("docker","cp",c+":/usr/share/grafana/data/plugins-bundled/"+directory+"/plugin.json",destination)
+                                  metadata = json.loads(Path(destination).read_text())
+                                  disabled.add(metadata["id"])
+                                  cmd("docker","exec",names[1],"test","!","-e","/usr/share/grafana/data/plugins-bundled/"+directory+"/plugin.json")
+                      finally:
+                          cmd("docker","rm","-v",c)
+                      require(len(disabled)==len(bundled),"pilot-exact-disabled-plugin-ids")
+          '''
+          inject=inject+"        source=replace_once(source,"+repr(pilotold)+","+repr(pilotnew)+")\n"
+          s=rep(s,"    module = types.ModuleType(name)",inject+"    module = types.ModuleType(name)")
+          compile(s,"compat-local.py","exec")
+          (w/"compat-local.py").write_text(s)
+          s=exact("app/scripts/observability-upstream-p4.sh","22b63a220dd16132553a3b648fb1a8eb74c0d817")
+          assert s.count(slim)==2 and s.count(oldid)==1
+          s=s.replace(slim,local).replace(oldid,ident)
+          s=rep(s,'    subprocess.run(["docker","pull","--platform","linux/amd64",ref],check=True)','    if ref!="obs-slim-repair:ci":\n        subprocess.run(["docker","pull","--platform","linux/amd64",ref],check=True)')
+          s=rep(s,'and ref in info["RepoDigests"] and','and (ref=="obs-slim-repair:ci" or ref in info["RepoDigests"]) and')
+          native='''                if key=="grafana":
+                              image=json.loads(run("docker","image","inspect",tag))[0]
+                              check(tag=="obs-slim-repair:ci" and image["Id"]==os.environ["OBS_DERIVED_GRAFANA_ID"],"local-scanned-grafana")
+                              refs[key]=image["Id"]
+                              continue
+          '''
+          owner='''                if key=="grafana":
+                              image=json.loads(p41.run("docker","image","inspect",tag))[0]
+                              check(tag=="obs-slim-repair:ci" and image["Id"]==os.environ["OBS_DERIVED_GRAFANA_ID"],"local-scanned-grafana")
+                              images[key]=image["Id"]
+                              continue
+          '''
+          anchor="b='''                if key==\"mcp\":"
+          assert s.count(anchor)==2
+          s=s.replace(anchor,"b='''"+native+'                if key=="mcp":',1)
+          s=s.replace(anchor,"b='''"+owner+'                if key=="mcp":',1)
+          (w/"p4-local.sh").write_text(s)
+          PY
+          bash -n "$work/p4-local.sh"
+          cd "$tree"
+          for group in smoke capacity pilot p2 alerts; do
+            PYTHONDONTWRITEBYTECODE=1 python3 "$work/compat-local.py" "$group"
+          done
+          bash "$work/p4-local.sh"
+          test -z "$(git diff --name-only HEAD)"
+          test "$(docker image inspect -f '{{.Id}}' obs-slim-repair:ci)" = "$OBS_DERIVED_GRAFANA_ID"
+          echo "OBS_SLIM_FULL_P1_P4=PASS|$OBS_DERIVED_GRAFANA_ID"
