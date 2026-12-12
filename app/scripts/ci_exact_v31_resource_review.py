@@ -11,20 +11,21 @@ import sys
 import threading
 import time
 import zipfile
+from ci_pos_bounded_workload import run_workload
 
 P = pathlib.Path
-CAPS = {"backend": 2048 * 2**20, "mysql": 768 * 2**20, "gateway": 128 * 2**20}
+CAPS = {"backend": 768 * 2**20, "mysql": 768 * 2**20, "gateway": 128 * 2**20}
 IDS = {
-    "current": {"backend": "sha256:2ea0e1f8907ee00fd02e0ffe52b05dae43e28733c39681b0bcfb55c4dc6a7d0f",
-                "gateway": "sha256:2734ee27413e9e0e939337f2a205ea40ddb9e4d96eca6be51d17f88c0e648548"},
+    "current": {"backend": "sha256:7581ae3774fe166cacd7b39e6d42f163bfd5be67eebe1730c4c26e2311aade3c",
+                "gateway": "sha256:733faeaf9111ea8bb84d76a1c53c22c4cf614127bf3a9839cf38f27ac8e89307"},
     "old": {"backend": "sha256:885005f3b0cd8e6ea7e36ef53db5e5ddf4fb61a2cd5067240ae45a88cb6c1d54",
             "gateway": "sha256:59ee0f1fa749dafff6f1e7e5ad164218589ddc346739b7d4c06b89887d83f41b"},
 }
-REVISIONS = {"current": "86af885bd2a7d878774281d8aba384413cec8d54",
+REVISIONS = {"current": "4f6b3492070959b78b13ea5bea519d49c84ee6f7",
              "old": "f6c6abee715c2527231ce942bb3a9ae69528f66a"}
 MYSQL = "sha256:1e675fcd2f5817c01d4f8ec4546d34b4508fe7462e333a93ee9a79ef252e9280"
-HEAD = "9f1d0fb7dda5f9ad00b9f80b45e041516998a274"
-TREE = "058cc32e2e0603da47409abde4661fdc5940d177"
+HEAD = "427cb62f241c3d057c40784145f97d84466fb7d8"
+TREE = "d3b92889b08c786b8ec043b0f465cac178aa49bc"
 E = os.environ
 assert E.get("GITHUB_ACTIONS") == "true" and E.get("RUNNER_ENVIRONMENT") == "github-hosted"
 assert E.get("RUNNER_OS") == "Linux" and E.get("GITHUB_REPOSITORY") == "micor-cjj-spec/matrix-prp"
@@ -78,17 +79,11 @@ def image_tag(group, svc):
 
 # Archive extraction is fixed-inventory and bounded by provider ZIP sizes.
 for name, size, digest in (
-    ("current.zip", 234954979, "f2e8d3de39d13f1175e70d9de954f593b48f6f130c87eee369a75a4f5dfacd2d"),
-    ("retained.zip", 234944633, "7f266da9a15dda282102af3ed2aa17195c8ddd5ab6434f89dbfa64193f1195a5"),
+    ("current.zip", 234945151, "d39d0169b5af30bfd351b15899f5e5096018a37ff4d30139f992d483c3454df3"),
 ):
     p = root / name
     assert p.stat().st_size == size and filehash(p) == digest
-with zipfile.ZipFile(root / "retained.zip") as z:
-    assert z.namelist() == ["previous.zip"] and z.getinfo("previous.zip").file_size == 234944495
-    with z.open("previous.zip") as a, (root / "old.zip").open("xb") as b:
-        shutil.copyfileobj(a, b, 1024 * 1024)
-assert filehash(root / "old.zip") == "a2f1acc00d18ea20bc5d9893c9f6509b1fbe0f8383d636bcca5dddce500de90f"
-for group in ("current", "old"):
+for group in ("current",):
     dst = root / group
     dst.mkdir(mode=0o700)
     with zipfile.ZipFile(root / (group + ".zip")) as z:
@@ -103,8 +98,8 @@ for group in ("current", "old"):
     assert m["github_source_checkout_sha"] == REVISIONS[group]
     assert m["backend_image_id"] == IDS[group]["backend"] and m["gateway_image_id"] == IDS[group]["gateway"]
     expected = {
-        "current": {"backend-image.tar.gz": "cdf95e38847cf1b7ae8ea7fd3ebebdfaa0440ebbf5e2c930dbef34a4a961ad67",
-                    "web-image.tar.gz": "cc7a610e7266bf062a35b82d6f25b7fce2d882ffa2d37ad49071b565aaef2601"},
+        "current": {"backend-image.tar.gz": "d14549d0535a91be6c858e7c96f59627c0d4076f66322f3e5abf32b963eeb54c",
+                    "web-image.tar.gz": "e5572ade7d7e8d1c3b60c345a9e9731e8d1df95083bb8cb47279af5368bc9a4c"},
         "old": {"backend-image.tar.gz": "c0ca33bc238716e6920497f73d2d75436646bb4641ba19c0af8637ba13e994a4",
                 "web-image.tar.gz": "d91a531e2a53fb87fc56209d7c7732b8175c6909ce9f6cde5bad4cf1394d2edc"},
     }[group]
@@ -114,7 +109,7 @@ for group in ("current", "old"):
 # and exact local image references overlaid. No external model or proxy test.
 run("python3", "prepare_env.py", "--stage-host", "prp-test.micor.top", "--auth-host", "auth-test.micor.top", cwd=work)
 run("python3", "check_env.py", "--env-file", ".env", cwd=work)
-for group in ("current", "old"):
+for group in ("current",):
     overlay = {"services": {}}
     for svc, cap in CAPS.items():
         overlay["services"][svc] = {
@@ -190,8 +185,8 @@ def schema_ok():
     assert sql("SELECT COUNT(*) FROM flyway_schema_history WHERE success=0") == "0"
 
 result = {"source": "disposable_hosted_runner_resource_review", "candidate_head": HEAD, "tree": TREE,
-          "source_oci_run": 49007151814, "source_oci_attempt": 1, "source_authenticated": False,
-          "scope": "three_service_capped_startup_and_health_web_workload_no_proxy_no_model",
+          "source_oci_run": 49009879127, "source_oci_attempt": 1, "source_authenticated": False,
+          "scope": "three_service_reduced_cap_authenticated_pos_workload_no_proxy_no_model",
           "caps_bytes": CAPS, "proxy_measured": False, "shared_host_verified": False,
           "production_authorized": False, "deployment_authorized": False, "business_uat_verified": False,
           "baseline_after_archive_extraction": {"available_bytes": mem_available(), "disk_free_bytes": disk_free()},
@@ -203,7 +198,7 @@ try:
     # Any drift blocks; never substitute another MySQL build.
     run("docker", "pull", "mysql:8.4", capture=False, timeout=180)
     assert run("docker", "image", "inspect", "-f", "{{.Id}}", "mysql:8.4") == MYSQL
-    for group in ("current", "old"):
+    for group in ("current",):
         for svc, archive in (("backend", "backend-image.tar.gz"), ("gateway", "web-image.tar.gz")):
             run("docker", "load", "--input", str(root / group / archive), capture=False, timeout=180)
             tag = image_tag(group, svc)
@@ -223,7 +218,7 @@ try:
         time.sleep(1)
     else:
         raise RuntimeError("mysql startup deadline")
-    for name, group in (("old_baseline", "old"), ("current", "current"), ("old_return", "old")):
+    for name, group in (("current", "current"),):
         phase = name + "_startup"
         start = time.monotonic()
         compose(group, "up", "-d", "--no-deps", "--no-build", "--pull", "never", "--force-recreate", "backend", "gateway")
@@ -232,20 +227,17 @@ try:
         assert compose(group, "ps", "-q", "mysql") == mysql_id
         ready = check_services(group)
         phase = name + "_workload"
-        # Deliberately limited probe workload, not performance or UAT.
-        for _ in range(30):
-            for route in ("/api/health", "/prp/"):
-                run("curl", "-fsS", "--max-time", "3", "-H", "Host: prp-test.micor.top",
-                    "http://127.0.0.1:18081" + route, capture=False, timeout=4)
-            time.sleep(0.25)
+        workload = run_workload(work, project, {**IDS[group], "mysql": MYSQL})
+        assert workload["result"] == "PASS_CI_ONLY"
+        result["authenticated_workload"] = workload
         schema_ok()
         end = check_services(group)
         assert compose(group, "ps", "-q", "mysql") == mysql_id
         result["phases"].append({"phase": name, "startup_to_probe_complete_seconds": round(time.monotonic()-start, 3),
-                                "ready": ready, "end": end, "successful_http_probes": 60})
+                                "ready": ready, "end": end, "authenticated_rounds": workload["rounds"]})
         phase = name + "_stop"
         compose(group, "stop", "gateway", "backend")
-    assert len(result["phases"]) == 3
+    assert len(result["phases"]) == 1
     result["result"] = "PASS_CI_ONLY"
 finally:
     phase = "cleanup"
@@ -270,9 +262,11 @@ finally:
         result["minimum_host_available_bytes"] = min((row["host_available_bytes"] for row in rows), default=0)
         result["minimum_disk_free_bytes"] = {k: min((row["disk_free_bytes"][k] for row in rows), default=0) for k in ("root", "docker_root")}
         result["sampling_errors"] = errors[:30]
-        if errors or not complete or thread.is_alive():
+        if (errors or not complete or thread.is_alive() or
+                any(v["oom_killed"] or v["restart_count"] or v["events"]["oom"] or v["events"]["oom_kill"]
+                    for row in rows for v in row["services"].values())):
             result["result"] = "FAILED_OR_INCOMPLETE"
         (root / "RESOURCE-REVIEW.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
         (root / "RESOURCE-SAMPLES.json").write_text(json.dumps(rows, indent=2, sort_keys=True) + "\n")
 assert result["result"] == "PASS_CI_ONLY"
-print("EXACT_V31_THREE_SERVICE_CAPACITY_REVIEW=PASS_CI_ONLY")
+print("EXACT_V31_AUTHENTICATED_POS_CAPACITY_REVIEW=PASS_CI_ONLY")

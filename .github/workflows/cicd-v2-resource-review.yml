@@ -20,10 +20,10 @@ jobs:
           path: review
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 9f1d0fb7dda5f9ad00b9f80b45e041516998a274
+          ref: 427cb62f241c3d057c40784145f97d84466fb7d8
           persist-credentials: false
           path: candidate
-      - name: Fetch exact current and retained old OCI ZIPs only
+      - name: Fetch exact current OCI ZIP only
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -42,12 +42,14 @@ jobs:
             echo "$sha  $name.zip" | (cd "$d" && sha256sum --check --status)
           }
           df -B1 / "$(docker info --format '{{.DockerRootDir}}')"
-          fetch current 16630642674 234954979 f2e8d3de39d13f1175e70d9de954f593b48f6f130c87eee369a75a4f5dfacd2d
-          fetch retained 16630044934 234944633 7f266da9a15dda282102af3ed2aa17195c8ddd5ab6434f89dbfa64193f1195a5
-      - name: Reuse original exact candidate and measure three bounded services
+          fetch current 16631809245 234945151 d39d0169b5af30bfd351b15899f5e5096018a37ff4d30139f992d483c3454df3
+
+      - name: Measure authenticated synthetic POS workload on exact current images
         run: |
           python3 -m py_compile review/app/scripts/ci_exact_v31_resource_review.py
-          python3 review/app/scripts/ci_exact_v31_resource_review.py "$PWD/candidate"
+          python3 -m unittest discover -s review/app/scripts -p test_ci_pos_bounded_workload.py -v
+          mv "$PWD/candidate" "$RUNNER_TEMP/prp-pos-candidate"
+          python3 review/app/scripts/ci_exact_v31_resource_review.py "$RUNNER_TEMP/prp-pos-candidate"
       - name: Retain sanitized resource evidence (including incomplete result)
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
