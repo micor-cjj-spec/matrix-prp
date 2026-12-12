@@ -126,6 +126,7 @@ jobs:
           # Never ignore resource denial, signed token verification or rollback.
           docker run --rm -d \
             --name prp-mcp-keycloak-ci \
+            --label prp.disposable-ci=true \
             -p 127.0.0.1:18080:8080 \
             -e KC_BOOTSTRAP_ADMIN_USERNAME=prp-smoke-admin \
             -e KC_BOOTSTRAP_ADMIN_PASSWORD="${admin_secret}" \
@@ -161,6 +162,10 @@ jobs:
           # token authentication. No real ChatGPT private keys are available.
           MCP_TEST_ADMIN_PASSWORD="${admin_secret}" \
             python3 app/deploy/mcp-oauth/ci_static_client_jwt.py
+          # Preserved #130 eight-case embedded-key rotation: disposable client only.
+          # Official ChatGPT remote JWKS and the existing exact client stay untouched.
+          MCP_TEST_ADMIN_PASSWORD="${admin_secret}" \
+            python3 app/deploy/mcp-oauth/ci_embedded_jwks_rotation.py
           # Separate throwaway client and user: real Authorization Code,
           # signed JWT client auth, offline refresh rotation and revocation.
           MCP_TEST_ADMIN_PASSWORD="${admin_secret}" \
