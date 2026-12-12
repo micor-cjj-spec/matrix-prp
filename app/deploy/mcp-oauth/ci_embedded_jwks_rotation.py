@@ -10,6 +10,7 @@ import time
 from urllib.parse import quote
 from urllib.request import build_opener, ProxyHandler
 
+from ci_public_jwks_shape import validate_ci_public_jwks
 import ci_chatgpt_cimd_pkce as cimd
 from ci_chatgpt_cimd_pkce import BASE, REALM_ADMIN, request, admin_token
 from ci_static_client_jwt import b64, openssl, TOKEN_ENDPOINT as TOKEN, ASSERTION_TYPE as TYPE
@@ -71,7 +72,9 @@ def exercise_rotation(folder):
     if status!=200 or any(c.get("clientId")==client_id for c in json.loads(raw)):
         raise RuntimeError("CLIENT_ALREADY_EXISTS")
     def jwks(keys):
-        return json.dumps({"keys":keys},separators=(",",":"))
+        doc = {"keys": keys}
+        validate_ci_public_jwks(doc)
+        return json.dumps(doc,separators=(",",":"))
     candidate={"clientId":client_id,"enabled":True,"protocol":"openid-connect",
         "publicClient":False,"clientAuthenticatorType":"client-jwt",
         "serviceAccountsEnabled":True,"standardFlowEnabled":False,
