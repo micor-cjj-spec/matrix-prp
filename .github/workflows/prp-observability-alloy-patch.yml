@@ -40,8 +40,8 @@ jobs:
               && go list -m all > /patch-evidence/root-before.txt \\
               && (cd collector && go list -m all) > /patch-evidence/collector-before.txt \\
               && go get go.opentelemetry.io/collector/config/configgrpc@v1.71.0 go.opentelemetry.io/collector/config/confighttp@v1.71.0 \\
-              && go mod verify \\
-              && (cd collector && go get go.opentelemetry.io/collector/config/configgrpc@v1.71.0 go.opentelemetry.io/collector/config/confighttp@v1.71.0 && go mod verify) \\
+              && go mod tidy && go mod verify \\
+              && (cd collector && go get go.opentelemetry.io/collector/config/configgrpc@v1.71.0 go.opentelemetry.io/collector/config/confighttp@v1.71.0 && go mod tidy && go mod verify) \\
               && go list -m all > /patch-evidence/root-after.txt \\
               && (cd collector && go list -m all) > /patch-evidence/collector-after.txt \\
               && git diff -- go.mod go.sum collector/go.mod collector/go.sum > /patch-evidence/dependencies.patch \\
@@ -128,3 +128,21 @@ jobs:
           PY
           python3 ci_logs.py
           echo "OBS_ALLOY_PATCH_P5=PASS|$OBS_ALLOY_PATCH_ID"
+          cd "$RUNNER_TEMP/obs-alloy-evidence"
+          sha256sum -c image.sha256
+          docker image rm obs-alloy-patch:ci
+          docker load -i image.tar
+          test "$(docker image inspect -f '{{.Id}}' obs-alloy-patch:ci)" = "$OBS_ALLOY_PATCH_ID"
+          python3 - <<'PY'
+          import json,os
+          from pathlib import Path
+          Path("acceptance.json").write_text(json.dumps({"image_config_id":os.environ["OBS_ALLOY_PATCH_ID"],"workflow_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"run_attempt":os.environ["GITHUB_RUN_ATTEMPT"],"scope":"CI_ONLY","p5":"PASS","high_critical":0},indent=2)+"\n")
+          PY
+          echo "OBS_ALLOY_ARCHIVE_RELOAD=PASS"
+      - name: Retain exact scanned and tested Alloy image
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: obs-alloy-tested-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/obs-alloy-evidence/
+          if-no-files-found: error
+          retention-days: 14
