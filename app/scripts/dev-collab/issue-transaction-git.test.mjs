@@ -7,6 +7,7 @@ import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {buildOwnerRulesetAttestation,REQUIRED_CHECKS} from './review-gate.mjs'
 import {historical271Fixture} from './review-historical-271.test.mjs'
+import {h529CloseFixture} from './review-context.test.mjs'
 const OWNER='micor-cjj-spec',REPO=OWNER+'/matrix-prp'
 const REF='refs/heads/prp-collab-state',REQ='requirements/REQ-20261031-001.json'
 const location=fileURLToPath(new URL('.',import.meta.url))
@@ -114,7 +115,7 @@ const policy=()=>({
   "current_user_can_bypass": "never"
 })
 const reviewHead='a'.repeat(40),reviewMerge='b'.repeat(40),reviewClaim='11111111-1111-4111-8111-111111111111'
-function setup({v1=false,review=false,capture=false,historicalTask=null}={}){
+function setup({v1=false,review=false,capture=false,historicalTask=null,close529=false,keepLivePin=false}={}){
  const root=mkdtempSync(join(tmpdir(),'prp-issue-local-'))
  const origin=join(root,'origin.git'),seed=join(root,'seed'),runner=join(root,'runner')
  mkdirSync(seed)
@@ -136,11 +137,12 @@ function setup({v1=false,review=false,capture=false,historicalTask=null}={}){
  git(seed,'add','.')
  git(seed,'commit','-m','trusted main source fixture')
  git(seed,'push','origin','main')
- const main=git(seed,'rev-parse','HEAD')
+ let main=git(seed,'rev-parse','HEAD')
  git(seed,'checkout','-b','prp-collab-state')
  mkdirSync(join(seed,'requirements'))
  const seedSnapshot=historicalTask?historical271Fixture(historicalTask).snapshot:(v1||review)?reviewedV1():initial()
- if(review&&!historicalTask)Object.assign(seedSnapshot.tasks[0],{status:'IN_REVIEW',
+ if(close529){seedSnapshot.version=49;seedSnapshot.tasks.forEach(t=>t.status='DONE')}
+ if(review&&!historicalTask&&!close529)Object.assign(seedSnapshot.tasks[0],{status:'IN_REVIEW',
    claim:{claim_id:reviewClaim,worker_id:'chat-A',actor:OWNER},pr_number:138,head_sha:reviewHead})
  if(capture){
    const submitId='33333333-3333-4333-8333-333333333333'
@@ -151,6 +153,21 @@ function setup({v1=false,review=false,capture=false,historicalTask=null}={}){
  git(seed,'add',REQ);git(seed,'commit','-m','initial state')
  git(seed,'push','origin','prp-collab-state')
  const first=git(root,'--git-dir',origin,'rev-parse',REF)
+ // Only the disposable fixture's copies of the three modules get a substituted
+ // state commit pin. Live source stays byte-identical; all other guards run as-is.
+ // The unmodified-pin negative test below verifies that a local SHA is rejected.
+ if(close529&&!keepLivePin){
+   git(seed,'checkout','main')
+   for(const filename of ['issue-ingress.mjs','issue-transaction.mjs','review-context.mjs']){
+     const file=join(dest,filename),source=readFileSync(file,'utf8'),pin='40548aaf0f53f795f7e763399d215a689d9d3e20'
+     assert.equal(source.split(pin).length,2)
+     writeFileSync(file,source.replace(pin,first))
+   }
+   git(seed,'add','app/scripts/dev-collab')
+   git(seed,'commit','-m','test-only local state pin substitution')
+   git(seed,'push','origin','main')
+   main=git(seed,'rev-parse','HEAD')
+ }
  // A real remote feature ref is needed for checkpoint verification.
  git(seed,'checkout','-b','feat/chat-a-checkpoint','main')
  writeFileSync(join(seed,'checkpoint-proof.txt'),'committed chat checkpoint\\n')
@@ -164,7 +181,7 @@ function setup({v1=false,review=false,capture=false,historicalTask=null}={}){
   '#!/usr/bin/env bash','set -euo pipefail',
   '[[ "$1" == api ]] || exit 3',
   'if [[ "$2" == --method ]]; then [[ "$3" == GET && "$4" == --hostname && "$5" == github.com ]] || exit 3; set -- api "$6"; fi',
-  'if [[ -n "${PRP_MOCK_REVIEW_ROUTES:-}" && "$2" != */issues/* && "$2" != */rulesets/26294671 && "$2" != installation/repositories && "$2" != */branches/prp-collab-state ]]; then [[ "$GH_TOKEN" == not-a-real-token ]] || exit 4; node "$PRP_MOCK_REVIEW_READER" "$2"; exit $?; fi',
+  'if [[ -n "${PRP_MOCK_REVIEW_ROUTES:-}" && "$2" != */issues/999 && "$2" != */issues/1000 && "$2" != */rulesets/26294671 && "$2" != installation/repositories && "$2" != */branches/prp-collab-state ]]; then [[ "$GH_TOKEN" == not-a-real-token ]] || exit 4; node "$PRP_MOCK_REVIEW_READER" "$2"; exit $?; fi',
   'case "$2" in',
   ' */issues/999) if [[ "${PRP_MOCK_REVOKE_ON_RECHECK:-}" == "1" ]]; then n=$(cat "$PRP_MOCK_ISSUE_READ_COUNT" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$PRP_MOCK_ISSUE_READ_COUNT"; if (( n >= 2 )); then cat "$PRP_MOCK_ISSUE_REVOKED"; else cat "$PRP_MOCK_ISSUE"; fi; else cat "$PRP_MOCK_ISSUE"; fi ;;',
   ' */issues/1000) cat "$PRP_MOCK_TASK_ISSUE" ;;',
@@ -317,11 +334,43 @@ function setup({v1=false,review=false,capture=false,historicalTask=null}={}){
    writeFileSync(mockFetch,"import {readFileSync} from 'node:fs';globalThis.fetch=async (url,opts)=>{const u=new URL(url);if(u.origin!=='https://api.github.com'||opts?.headers?.Authorization!=='Bearer not-a-real-token')throw Error('unexpected external fetch');const value=JSON.parse(readFileSync(process.env.PRP_MOCK_REVIEW_ROUTES,'utf8'))[u.pathname.slice(1)];if(typeof value!=='string')throw Error('missing log fixture');return new Response(value,{status:200})}")
    return {...extra,NODE_OPTIONS:'--import='+mockFetch}
  }
+ const prepareClose529=()=>{
+   assert.ok(close529&&review)
+   const extra=prepareReview(),fixture=h529CloseFixture(main)
+   const {api,command}=fixture,root='repos/'+REPO,req='REQ-20261031-001'
+   const requestId='55555555-5555-4555-8555-555555555555'
+   const note=buildOwnerRulesetAttestation(policy(),{requestId,action:'close',requirementId:req,taskId:null,
+     prNumber:529,headSha:command.head_sha,stateVersion:49,mainSha:main,stateSha:first,observedAt:new Date(Date.now()-1000).toISOString()})
+   prepare({schema_version:1,action:'close_historical_529',request_id:requestId,requirement_id:req,
+     worker_id:'close-owner',expected_version:49,expected_state_sha:first,pr_number:529,head_sha:command.head_sha,policy_attestation:note})
+   const initialRoutes=JSON.parse(readFileSync(routesPath,'utf8'))
+   const pr=api(root+'/pulls/529'),integration=api(root+'/branches/'+encodeURIComponent('integrate/'+req))
+   const refs=[pr.base.sha,'ed2952343acf7c3f151b4380589dcda60ac5fa18',pr.merge_commit_sha]
+   const paths=['/branches/main','/branches/'+encodeURIComponent('integrate/'+req),'/pulls/529',
+     '/compare/'+pr.merge_commit_sha+'...'+main,'/compare/'+integration.commit.sha+'...'+command.head_sha,
+     '/compare/'+command.head_sha+'...'+main,'/commits/'+command.head_sha+'/check-runs?per_page=100',
+     '/issues/529/timeline?per_page=100&page=1','/issues/529/timeline?per_page=100&page=2','/pulls/529/files?per_page=100',
+     '/git/commits/'+refs[1],'/git/commits/'+refs[2]]
+   for(const id of [45980919751,45980919689,45980919800]){
+     paths.push('/actions/runs/'+id,'/actions/runs/'+id+'/jobs?per_page=100&filter=latest')
+   }
+   for(const id of [140448213160,140448215660,140448203693,140448233338,140448231019,140444287659,140444288158])
+     paths.push('/actions/jobs/'+id+'/logs')
+   for(const name of ['ci.yml','feature-impact.yml','prp-dev-collab-contract.yml'])
+     for(const ref of refs)paths.push('/contents/.github/workflows/'+name+'?ref='+ref)
+   const routes=Object.fromEntries(paths.map(path=>[root+path,api(root+path)]))
+   routes[root+'/rulesets/28050327']=initialRoutes[root+'/rulesets/28050327']
+   routes[root+'/actions/runs/9001']={...initialRoutes[root+'/actions/runs/9001'],created_at:new Date().toISOString()}
+   writeFileSync(routesPath,JSON.stringify(routes))
+   const mockFetch=join(temp,'mock-fetch.mjs')
+   writeFileSync(mockFetch,"import {readFileSync} from 'node:fs';globalThis.fetch=async (url,opts)=>{const u=new URL(url);if(u.origin!=='https://api.github.com'||opts?.headers?.Authorization!=='Bearer not-a-real-token')throw Error('unexpected external fetch');const value=JSON.parse(readFileSync(process.env.PRP_MOCK_REVIEW_ROUTES,'utf8'))[u.pathname.slice(1)];if(typeof value!=='string')throw Error('missing log fixture');return new Response(value,{status:200})}")
+   return {...extra,NODE_OPTIONS:'--import='+mockFetch}
+ }
  const execute=(extra={})=>spawnSync(process.execPath,['app/scripts/dev-collab/issue-transaction.mjs'],
-  {cwd:runner,env:{...env,...extra},encoding:'utf8',timeout:capture||historicalTask?120000:15000})
+  {cwd:runner,env:{...env,...extra},encoding:'utf8',timeout:capture||historicalTask||close529?120000:15000})
  const head=()=>git(root,'--git-dir',origin,'rev-parse',REF)
  const snapshot=()=>JSON.parse(git(root,'--git-dir',origin,'show',REF+':'+REQ))
- return {root,prepare,prepareTaskIssue,prepareReview,prepareCapture,prepareHistorical271,execute,head,snapshot,initialHead:first,initialMain:main,origin,checkpointSha,appReposPath,ruleReadsPath,
+ return {root,prepare,prepareTaskIssue,prepareReview,prepareCapture,prepareHistorical271,prepareClose529,execute,head,snapshot,initialHead:first,initialMain:main,origin,checkpointSha,appReposPath,ruleReadsPath,
   dispose:()=>rmSync(root,{recursive:true,force:true})}
 }
 test('isolated Git: owner probe verifies App scope without mutating protected state',
@@ -676,4 +725,44 @@ test('real isolated Git: #271 final Ruleset recheck failure preserves the exact 
   assert.notEqual(result.status,0);assert.match(result.stderr,/OWNER_RULESET_ATTESTATION_POLICY|INTEGRATION_POLICY_DRIFT/)
   assert.equal(h.head(),h.initialHead);assert.deepEqual(h.snapshot(),before)
  }finally{h.dispose()}
+})
+
+test('isolated Git: exact historical Close transaction writes one V50 file and idempotently replays', {timeout:180000},()=>{
+ const f=setup({review:true,close529:true})
+ try{
+   const before=f.snapshot(),initial=f.head(),extra=f.prepareClose529(),result=f.execute(extra)
+   assert.equal(result.status,0,result.stderr)
+   assert.match(result.stdout,/PRP_COLLAB_ISSUE_SUCCESS=999/)
+   const after=f.snapshot(),sha=f.head()
+   assert.equal(after.version,50);assert.equal(after.status,'CLOSED')
+   assert.deepEqual(after.tasks,before.tasks)
+   assert.deepEqual(after.processed_requests.slice(0,-1),before.processed_requests)
+   assert.equal(after.processed_requests.at(-1).receipt.type,'close')
+   assert.equal(after.processed_requests.at(-1).receipt.status,'CLOSED')
+   assert.equal(Number(readFileSync(f.ruleReadsPath,'utf8')),4)
+   assert.equal(git(f.root,'--git-dir',f.origin,'show','-s','--format=%P',sha),initial)
+   assert.equal(git(f.root,'--git-dir',f.origin,'diff','--name-only',initial,sha),REQ)
+   const retry=join(f.root,'retry-close');mkdirSync(retry)
+   const replay=f.execute({...extra,RUNNER_TEMP:retry})
+   assert.equal(replay.status,0,replay.stderr);assert.equal(f.head(),sha)
+ }finally{f.dispose()}
+})
+test('isolated Git: historical Close refuses pre-CAS policy revision drift and owner Issue revocation', {timeout:300000},()=>{
+ for(const extra of [{PRP_MOCK_POLICY_DRIFT:'1',PRP_MOCK_POLICY_DRIFT_AFTER:'3'},{PRP_MOCK_REVOKE_ON_RECHECK:'1'}]){
+   const f=setup({review:true,close529:true})
+   try{
+     const before=f.snapshot(),initial=f.head(),result=f.execute({...f.prepareClose529(),...extra})
+     assert.notEqual(result.status,0)
+     assert.match(result.stderr,extra.PRP_MOCK_POLICY_DRIFT?/OWNER_RULESET_ATTESTATION_POLICY|INTEGRATION_POLICY_DRIFT/:/INGRESS_ISSUE_MODIFIED/)
+     assert.equal(f.head(),initial);assert.deepEqual(f.snapshot(),before)
+   }finally{f.dispose()}
+ }
+})
+test('isolated Git: unmodified live pin rejects disposable state SHA', {timeout:60000},()=>{
+ const f=setup({review:true,close529:true,keepLivePin:true})
+ try{
+   const before=f.snapshot(),initial=f.head(),result=f.execute(f.prepareClose529())
+   assert.notEqual(result.status,0);assert.match(result.stderr,/INGRESS_HISTORICAL_529_PIN/)
+   assert.equal(f.head(),initial);assert.deepEqual(f.snapshot(),before)
+ }finally{f.dispose()}
 })
