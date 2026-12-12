@@ -82,7 +82,8 @@ def collect(read_json):
         # authorization. Any later invocation needs its own fresh checks.
         require(read_json(ROOT + "/git/ref/heads/main") == ref
                 and read_json(ROOT + "/issues/comments/" + str(COMMENT_ID)) == comment
-                and read_json(ROOT + "/pulls/533")["head"]["sha"] == HEAD,
+                and read_json(ROOT + "/pulls/533") == pr
+                and read_json(ROOT + "/actions/runs/" + str(CI_RUN_ID)) == run,
                 "EVIDENCE_CHANGED")
         out.update(status="REVIEW_FACTS_MATCH", main_sha=main, head_sha=HEAD,
                    owner_comment_id=COMMENT_ID, ci_run_id=CI_RUN_ID,
