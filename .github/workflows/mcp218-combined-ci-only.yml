@@ -105,6 +105,18 @@ jobs:
         run: |
           set -euo pipefail
           if git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+            # The existing disposable PKCE helper chmods the tracked Maven wrapper.
+            # Permit only that known mode-only side effect; reject any changed bytes
+            # or other tracked path before restoring the exact index mode.
+            if ! git diff --quiet -- app/backend/mvnw; then
+              test "$(git diff --name-only)" = app/backend/mvnw
+              test "$(git hash-object app/backend/mvnw)" = "$(git rev-parse :app/backend/mvnw)"
+              git diff --summary -- app/backend/mvnw
+              git restore --worktree -- app/backend/mvnw
+              echo "MCP218_KNOWN_MAVEN_WRAPPER_MODE_RESTORED"
+            fi
+            git diff --quiet
+            test "$(git write-tree)" = b7c97f9fe03cc48cfe046273177bbc87474009a5
             git merge --abort
           fi
           test "$(git rev-parse HEAD)" = b4cd2e2566757e8773ee77e8bbb11067e41e9abb
