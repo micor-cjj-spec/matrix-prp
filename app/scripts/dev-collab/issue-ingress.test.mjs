@@ -355,3 +355,22 @@ test('explicit #271 historical accept only admits T-002/T-003/T-006 and pinned s
  e.issue.body=JSON.stringify({...p,action:'accept'})
  assert.equal(validateIssueEvent(env(),e,e.issue).historical271,undefined)
 })
+
+test('one-shot historical close ingress requires exact owner event, V49, state SHA, PR and attestation',()=>{
+ const e=event()
+ e.issue.created_at=new Date().toISOString()
+ const p={schema_version:1,action:'close_historical_529',request_id:request().request_id,
+ requirement_id:'REQ-20261031-001',worker_id:'close-owner',expected_version:49,
+ expected_state_sha:'40548aaf0f53f795f7e763399d215a689d9d3e20',pr_number:529,
+ head_sha:'4397169413cd1c43844c7ac21fddc3016e5dfcba',policy_attestation:'PRP_RULESET_ATTESTATION_V1:{}'}
+ e.issue.body=JSON.stringify(p)
+ const v=validateIssueEvent(env(),e,e.issue)
+ assert.equal(v.command.type,'close');assert.equal(v.command.task_id,undefined)
+ assert.equal(v.historical529,true);assert.equal(v.ownerPolicy,true)
+ assert.throws(()=>validateIssueEvent(env(),e,null),x=>x.code==='INGRESS_OWNER_POLICY_ISSUE_TIME')
+ for(const bad of [{...p,expected_version:48},{...p,expected_state_sha:sha},{...p,pr_number:528},
+ {...p,head_sha:sha},{...p,task_id:'T-005'},{...p,claim_id:request().request_id},
+ {...p,policy_attestation:undefined},{...p,reviewerAuthorized:true}]){
+   e.issue.body=JSON.stringify(bad);assert.throws(()=>validateIssueEvent(env(),e,e.issue))
+ }
+})

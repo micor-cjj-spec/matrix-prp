@@ -86,6 +86,17 @@ function payload(body){
      'INGRESS_UNAPPROVED_MIGRATION')
    return data
  }
+ if(data.action==='close_historical_529'){
+   const fields=new Set(['schema_version','action','request_id','requirement_id','worker_id',
+     'expected_version','expected_state_sha','pr_number','head_sha','policy_attestation'])
+   check(exact(data,fields)&&Object.keys(data).length===fields.size&&data.schema_version===1&&
+     UUID.test(data.request_id)&&data.requirement_id==='REQ-20261031-001'&&WORKER.test(data.worker_id)&&
+     data.expected_version===49&&data.expected_state_sha==='40548aaf0f53f795f7e763399d215a689d9d3e20'&&
+     data.pr_number===529&&data.head_sha==='4397169413cd1c43844c7ac21fddc3016e5dfcba'&&
+     line(data.policy_attestation,2048)&&data.policy_attestation.startsWith('PRP_RULESET_ATTESTATION_V1:'),
+     'INGRESS_HISTORICAL_529_PIN')
+   return data
+ }
  check(data.schema_version===1 && ACTIONS.has(data.action) &&
  UUID.test(data.request_id) && REQ.test(data.requirement_id) &&
  TASK.test(data.task_id) && WORKER.test(data.worker_id),'INGRESS_REQUIRED')
@@ -170,6 +181,17 @@ export function validateIssueEvent(env,event,currentIssue=null,now=Date.now()){
      currentIssue.state==='open' && !currentIssue.pull_request,'INGRESS_ISSUE_MODIFIED')
  }
  const data=payload(event.issue.body)
+ if(data.action==='close_historical_529'){
+   check(currentIssue&&currentIssue.created_at===event.issue.created_at&&
+     typeof event.issue.created_at==='string'&&Number.isFinite(Date.parse(event.issue.created_at)),
+     'INGRESS_OWNER_POLICY_ISSUE_TIME')
+   return {command:{type:'close',requirement_id:data.requirement_id,request_id:data.request_id,
+     worker_id:data.worker_id,pr_number:data.pr_number,head_sha:data.head_sha,
+     note:'PRP_HISTORICAL_529_V1:'+data.policy_attestation},expected_version:49,
+     source_issue:event.issue.number,actor:event.sender.login,actorId:event.sender.id,
+     recoveryAuthorized:false,ownerPolicy:true,historical529:true,
+     expectedStateSha:data.expected_state_sha,issueCreatedAt:event.issue.created_at}
+ }
  if(data.action==='probe')return {
    command:{type:'probe',request_id:data.request_id,
      requirement_id:data.requirement_id},
