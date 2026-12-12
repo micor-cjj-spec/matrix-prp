@@ -8,6 +8,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.matrix.prp.auth.model.UserProfile;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -196,6 +200,46 @@ class PersonalOsChatExtractionServiceTest {
             new AiSettingsStore.Selection("deepseek","different-model"));
         assertThatThrownBy(() -> service.extract(grant))
             .isInstanceOf(ResponseStatusException.class);
+        verifyNoInteractions(gateway);
+    }
+
+
+    @Test void actualServiceConcurrentPreviewAndConfirmationRespectCapacity() throws Exception {
+        var first = service.preview(CONV,91L);
+        for (int i=1; i<1023; i++) service.preview(CONV,91L);
+        var ready = new CountDownLatch(2);
+        var start = new CountDownLatch(1);
+        var pool = Executors.newFixedThreadPool(2);
+        try {
+            Callable<Boolean> attempt = () -> {
+                as(7);
+                try {
+                    ready.countDown();
+                    if (!start.await(5,TimeUnit.SECONDS)) throw new IllegalStateException("start timeout");
+                    service.preview(CONV,91L);
+                    return true;
+                } catch (ResponseStatusException ex) {
+                    if (ex.getStatusCode().equals(HttpStatus.TOO_MANY_REQUESTS)) return false;
+                    throw ex;
+                } finally {
+                    SecurityContextHolder.clearContext();
+                }
+            };
+            var a = pool.submit(attempt);
+            var b = pool.submit(attempt);
+            assertThat(ready.await(5,TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            assertThat(List.of(a.get(10,TimeUnit.SECONDS),b.get(10,TimeUnit.SECONDS)))
+                .containsExactlyInAnyOrder(true,false);
+        } finally {
+            start.countDown();
+            pool.shutdownNow();
+        }
+        // Confirmation transfers the existing slot; it must not create capacity.
+        service.confirm(first.previewId());
+        assertThatThrownBy(() -> service.preview(CONV,91L))
+            .isInstanceOfSatisfying(ResponseStatusException.class, ex ->
+                assertThat(ex.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS));
         verifyNoInteractions(gateway);
     }
 
