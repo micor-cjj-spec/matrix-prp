@@ -32,8 +32,10 @@ HEX40 = re.compile(r"[0-9a-f]{40}")
 FILES = {
     **{PREFIX + name: HOST + name for name in
        ("protocol.py", "executor.py", "bridge.py", "task_grant.py",
-        "host_ops.py", "host_task_transport.py", "host_controller.py", "host_records.py")},
+        "host_ops.py", "host_task_transport.py", "host_controller.py", "host_records.py",
+        "host_ingress.py")},
     REVIEW + "dispatch-entry.py": HOST + "dispatch-entry.py",
+    REVIEW + "admission-entry.py": HOST + "admission-entry.py",
     PREFIX + "scheduler.py": "usr/local/libexec/prp-rex-v11-scheduler.py",
     **{REVIEW + name: SYSTEMD + name for name in
        ("prp-remote-v11-scheduler.service", "prp-remote-v11-scheduler.timer",

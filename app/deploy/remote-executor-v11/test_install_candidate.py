@@ -27,7 +27,7 @@ class InstallerTests(unittest.TestCase):
         for source in i.FILES:
             path = HERE / source.removeprefix(i.PREFIX)
             self.assertTrue(path.is_file(), source)
-        self.assertEqual(len(i.plan(self.files)), 15)
+        self.assertEqual(len(i.plan(self.files)), 17)
 
     def test_closed_layout_and_no_overwrite(self):
         i.install_layout(self.root, self.files, self.uid)

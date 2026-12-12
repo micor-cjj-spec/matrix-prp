@@ -143,3 +143,19 @@ not arbitrary host files. This changes the reviewed install inventory to
 15 files. Tests execute real CRUD in a disposable directory with mocked
 approval signing; target installation and live authenticated ingress are
 still pending.
+
+## Closed store setup and local admission adapter (review only)
+
+The installed inventory is now 17 files. host_ingress.py adds a distinct
+root-private admission lease, exact identity filenames and modes, bounded
+event decoding and an admission recheck after independent authentication
+before reservation. It composes the existing signed-grant transport with
+the dedicated private store. The only CLI operation is explicit local
+closed-store initialization after installation; there is deliberately no
+event-reading CLI, live workflow, network listener or SSH/sudo route. A
+future independently reviewed unprivileged ingress and local admission
+boundary must supply the event; do not expose root Python directly to
+network callers. No private key, lease, job or grant is created by setup.
+Tests cover closed/oversized input, identity modes and links, fixed
+independent lookup and the late lease recheck using local fixtures. This
+is a review candidate, not an enabled remote host service.
