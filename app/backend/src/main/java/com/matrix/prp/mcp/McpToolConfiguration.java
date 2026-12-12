@@ -39,6 +39,7 @@ public class McpToolConfiguration {
         Map.entry("prp_prepare_finance", "prp.write.create"),
         Map.entry("prp_prepare_record", "prp.write.create"),
         Map.entry("prp_prepare_task_update", "prp.write.update"),
+        Map.entry("prp_prepare_task_status", "prp.write.update"),
         Map.entry("prp_prepare_task_delete", "prp.write.delete"),
         Map.entry("prp_draft_status", "prp.write.status"),
         Map.entry("prp_confirm_draft", "prp.write.confirm"),
@@ -49,13 +50,50 @@ public class McpToolConfiguration {
         Map.entry("prp_prepare_wellness_update", "prp.wellness.write.update"),
         Map.entry("prp_prepare_wellness_delete", "prp.wellness.write.delete"),
         Map.entry("prp_wellness_draft_status", "prp.wellness.write.status"),
-        Map.entry("prp_confirm_wellness_draft", "prp.wellness.write.confirm")
+        Map.entry("prp_confirm_wellness_draft", "prp.wellness.write.confirm"),
+        Map.entry("prp_chatgpt_wellness_approval", "prp.wellness.write.confirm"),
+        Map.entry("prp_tasks_summary", "prp.tasks.read"),
+        Map.entry("prp_wellness_trends", "prp.wellness.read"),
+        Map.entry("prp_wellness_goals", "prp.wellness.read"),
+        Map.entry("prp_wellness_frequent_foods", "prp.wellness.read"),
+        Map.entry("prp_wellness_dishes", "prp.wellness.read"),
+        Map.entry("prp_tasks_search", "prp.tasks.read"),
+        Map.entry("prp_records_search", "prp.records.read"),
+        Map.entry("prp_practice_subjects", "prp.practice.read"),
+        Map.entry("prp_practice_banks", "prp.practice.read"),
+        Map.entry("prp_practice_questions", "prp.practice.read"),
+        Map.entry("prp_practice_wrong_questions", "prp.practice.read"),
+        Map.entry("prp_practice_statistics", "prp.practice.read"),
+        Map.entry("prp_reviews_list", "prp.reviews.read"),
+        Map.entry("prp_video_folders", "prp.video.read"),
+        Map.entry("prp_video_progress", "prp.video.read")
     );
+    // Extra read tools remain invisible unless the operator explicitly opts in.
+    // This protects the existing production nine-tool health manifest.
+    static final Set<String> OPTIONAL_READ_TOOLS = Set.of(
+        "prp_tasks_summary", "prp_wellness_trends", "prp_wellness_goals",
+        "prp_wellness_frequent_foods", "prp_wellness_dishes",
+        "prp_tasks_search", "prp_records_search",
+        "prp_practice_subjects", "prp_practice_banks", "prp_practice_questions",
+        "prp_practice_wrong_questions", "prp_practice_statistics");
+    // Distinct flag prevents review/video activation from exposing unrelated optional reads.
+    static final Set<String> REVIEW_VIDEO_READ_TOOLS = Set.of(
+        "prp_reviews_list", "prp_video_folders", "prp_video_progress");
 
     static Set<String> exposedNames(String configured, boolean writeEnabled) {
+        return exposedNames(configured, writeEnabled, false, false);
+    }
+    static Set<String> exposedNames(String configured, boolean writeEnabled, boolean additionalReadToolsEnabled) {
+        return exposedNames(configured, writeEnabled, additionalReadToolsEnabled, false);
+    }
+    static Set<String> exposedNames(String configured, boolean writeEnabled,
+                                   boolean additionalReadToolsEnabled, boolean reviewVideoReadToolsEnabled) {
         var permitted = Set.copyOf(
             McpOAuthMetadataController.parseAdvertisedScopes(configured, writeEnabled));
         return REQUIRED_SCOPE.entrySet().stream()
+            .filter(entry -> !"prp_chatgpt_wellness_approval".equals(entry.getKey()))
+            .filter(entry -> additionalReadToolsEnabled || !OPTIONAL_READ_TOOLS.contains(entry.getKey()))
+            .filter(entry -> reviewVideoReadToolsEnabled || !REVIEW_VIDEO_READ_TOOLS.contains(entry.getKey()))
             .filter(entry -> permitted.contains(entry.getValue()))
             .map(Map.Entry::getKey)
             .collect(java.util.stream.Collectors.toUnmodifiableSet());
@@ -65,14 +103,23 @@ public class McpToolConfiguration {
             PrpMcpTools tools, McpScopeGuard scopeGuard, org.springframework.beans.factory.ObjectProvider<McpClientGrantService> grantProvider, McpDraftService drafts,
             @Value("${matrix-prp.mcp.oauth.resource:}") String resource, @Value("${matrix-prp.mcp.oauth.enabled:false}") boolean oauthEnabled,
             @Value("${matrix-prp.mcp.oauth.advertised-scopes:prp.tasks.read}") String advertisedScopes,
-            @Value("${matrix-prp.mcp.write-enabled:false}") boolean writeEnabled) {
+            @Value("${matrix-prp.mcp.write-enabled:false}") boolean writeEnabled,
+            @Value("${matrix-prp.mcp.chatgpt-health-approval-ui-enabled:false}") boolean chatgptApprovalUiEnabled,
+            @Value("${matrix-prp.mcp.additional-read-tools-enabled:false}") boolean additionalReadToolsEnabled,
+            @Value("${matrix-prp.mcp.review-video-read-tools-enabled:false}") boolean reviewVideoReadToolsEnabled) {
         var definitions = new SyncStatelessMcpToolProvider(List.of(tools)).getToolSpecifications();
         var expected = java.util.Set.of("prp_tasks_list", "prp_task_get", "prp_finance_month",
             "prp_wellness_daily", "prp_prepare_task", "prp_prepare_finance", "prp_prepare_record",
-            "prp_draft_status", "prp_confirm_draft", "prp_prepare_task_update", "prp_prepare_task_delete",
+            "prp_draft_status", "prp_confirm_draft", "prp_prepare_task_update", "prp_prepare_task_status", "prp_prepare_task_delete",
             "prp_wellness_list", "prp_wellness_get", "prp_wellness_foods",
             "prp_prepare_wellness_create", "prp_prepare_wellness_update", "prp_prepare_wellness_delete",
-            "prp_wellness_draft_status", "prp_confirm_wellness_draft");
+            "prp_wellness_draft_status", "prp_confirm_wellness_draft", "prp_chatgpt_wellness_approval",
+            "prp_tasks_summary", "prp_wellness_trends", "prp_wellness_goals",
+            "prp_wellness_frequent_foods", "prp_wellness_dishes",
+            "prp_tasks_search", "prp_records_search",
+            "prp_practice_subjects", "prp_practice_banks", "prp_practice_questions",
+            "prp_practice_wrong_questions", "prp_practice_statistics",
+            "prp_reviews_list", "prp_video_folders", "prp_video_progress");
         var actual = definitions.stream().map(spec -> spec.tool().name()).collect(java.util.stream.Collectors.toSet());
         if (!REQUIRED_SCOPE.keySet().equals(expected)) {
             throw new IllegalStateException("PRP MCP scope-to-tool registry mismatch");
@@ -80,15 +127,24 @@ public class McpToolConfiguration {
         if (definitions.size() != expected.size() || !actual.equals(expected)) {
             throw new IllegalStateException("PRP MCP tool allowlist mismatch; refusing to start");
         }
-        if (!oauthEnabled) return List.copyOf(definitions); // isolated old test path only
+        if (!oauthEnabled) return definitions.stream()
+            .filter(spec -> !"prp_chatgpt_wellness_approval".equals(spec.tool().name()))
+            .filter(spec -> additionalReadToolsEnabled || !OPTIONAL_READ_TOOLS.contains(spec.tool().name()))
+            .filter(spec -> reviewVideoReadToolsEnabled || !REVIEW_VIDEO_READ_TOOLS.contains(spec.tool().name()))
+            .toList(); // isolated old test path only; no app-only approval
         McpClientGrantService grants = grantProvider.getObject();
-        Set<String> exposed = exposedNames(advertisedScopes, writeEnabled);
+        Set<String> exposed = exposedNames(advertisedScopes, writeEnabled, additionalReadToolsEnabled, reviewVideoReadToolsEnabled);
         String metadataUri = McpOAuthMetadataController.metadataUrl(
             McpOAuthResourceServerConfig.strictHttps(resource, "MCP OAuth resource"));
         return definitions.stream()
-            .filter(spec -> exposed.contains(spec.tool().name()))
+            .filter(spec -> (!"prp_chatgpt_wellness_approval".equals(spec.tool().name()) &&
+                 exposed.contains(spec.tool().name())) ||
+                (chatgptApprovalUiEnabled && writeEnabled &&
+                 "prp_chatgpt_wellness_approval".equals(spec.tool().name()) &&
+                 Set.copyOf(McpOAuthMetadataController.parseAdvertisedScopes(advertisedScopes,writeEnabled))
+                     .containsAll(Set.of("prp.wellness.write.confirm","prp.wellness.write.create"))))
             .map(spec -> new McpStatelessServerFeatures.SyncToolSpecification(
-            withOAuthScheme(spec.tool(), REQUIRED_SCOPE.get(spec.tool().name())),
+            withOAuthScheme(spec.tool(), REQUIRED_SCOPE.get(spec.tool().name()), chatgptApprovalUiEnabled),
             (transport, request) -> {
                 Object candidate = transport.get(McpOAuthTransportConfiguration.VERIFIED_AUTH);
                 if (!(candidate instanceof Authentication auth)
@@ -103,6 +159,10 @@ public class McpToolConfiguration {
                 SecurityContextHolder.setContext(perCallContext);
                 try {
                     requireCurrentScope(scopeGuard, grants, auth, REQUIRED_SCOPE.get(spec.tool().name()));
+                    if ("prp_chatgpt_wellness_approval".equals(spec.tool().name())) {
+                        requireCurrentScope(scopeGuard, grants, auth, "prp.wellness.write.create");
+                        requireCurrentScope(scopeGuard, grants, auth, "prp.wellness.write.confirm");
+                    }
                     // Confirmation also requires the approved draft's operation scope.
                     // Check outside the SDK reflection adapter so its generic error
                     // conversion cannot discard the OAuth challenge metadata.
@@ -127,12 +187,22 @@ public class McpToolConfiguration {
             }
         )).toList();
     }
-    private static McpSchema.Tool withOAuthScheme(McpSchema.Tool tool, String requiredScope) {
+    private static McpSchema.Tool withOAuthScheme(McpSchema.Tool tool, String requiredScope,
+                                                   boolean appApprovalEnabled) {
         var meta = new LinkedHashMap<String, Object>();
         if (tool.meta() != null) meta.putAll(tool.meta());
         // SDK 0.18 has no top-level securitySchemes field. This is the official
         // compatibility location read by ChatGPT; preserve every existing field.
         meta.put("securitySchemes", List.of(Map.of("type", "oauth2", "scopes", List.of(requiredScope))));
+        if (appApprovalEnabled && Set.of("prp_prepare_wellness_create",
+                "prp_wellness_draft_status").contains(tool.name())) {
+            meta.put("ui", Map.of("resourceUri", McpWellnessApprovalUiConfiguration.RESOURCE_URI));
+            // ChatGPT compatibility alias; keep the portable MCP Apps field above.
+            meta.put("openai/outputTemplate", McpWellnessApprovalUiConfiguration.RESOURCE_URI);
+        }
+        if ("prp_chatgpt_wellness_approval".equals(tool.name())) {
+            meta.put("ui", Map.of("visibility", List.of("app")));
+        }
         return new McpSchema.Tool(tool.name(), tool.title(), tool.description(), tool.inputSchema(),
             tool.outputSchema(), tool.annotations(), Map.copyOf(meta));
     }

@@ -11,7 +11,7 @@ class McpOAuthAdvertisedScopesTests {
     void taskOnlyDiscoveryDoesNotAskForOtherUsersDataCategoriesOrWrites() {
         var controller = new McpOAuthMetadataController(
             "https://prp-test.example/api/mcp", "https://auth-test.example/realms/prp-mcp",
-            "prp.tasks.read", false);
+            "prp.tasks.read,prp.reviews.read,prp.video.read", false, false);
         var request = new MockHttpServletRequest("GET", "/.well-known/oauth-protected-resource/api/mcp");
         var response = controller.protectedResource(request);
         assertThat(response.getBody()).containsEntry("scopes_supported", List.of("prp.tasks.read"));

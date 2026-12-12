@@ -65,8 +65,34 @@ class Backend:
   else:raise RuntimeError('REAL_HEALTH_MYSQL_START_TIMEOUT')
   # Only this new CI schema is migrated. Guarded production-shaped runtime is then restarted with Flyway OFF.
   self.start_java({'spring':{'flyway':{'enabled':True},'ai':{'mcp':{'server':{'enabled':False}}}},'matrix-prp':{'mcp':{'enabled':False}}})
-  self.check('real_health_mysql_v29_migrated',self.sql('SELECT version,success FROM flyway_schema_history ORDER BY installed_rank DESC LIMIT 1;')=='29\t1')
+  migration_root=pathlib.Path(__file__).resolve().parents[2]/'backend/src/main/resources/db/migration'
+  v30_sql=migration_root/'V30__wellness_analysis_details.sql'
+  has_v30=v30_sql.is_file()
+  if has_v30:
+   policy=json.loads((pathlib.Path(__file__).resolve().parents[1]/'migration-policy.json').read_text())
+   v30_rules=[rule for rule in policy.get('rules',[]) if rule.get('version')==30]
+   self.check('real_health_v30_source_policy_attested',
+     policy.get('schema_version')==1 and len(v30_rules)==1
+     and v30_rules[0].get('file')==v30_sql.name
+     and v30_rules[0].get('mode')=='create-empty'
+     and hashlib.sha256(v30_sql.read_bytes()).hexdigest()==v30_rules[0].get('sha256'))
+  self.check('real_health_mysql_v29_migrated',
+    self.sql("SELECT version,success FROM flyway_schema_history WHERE version='29' AND type='SQL' LIMIT 1;")=='29\t1')
+  expected_terminal='30' if has_v30 else '29'
+  self.check('real_health_mysql_candidate_terminal_migrated',
+    self.sql('SELECT version,success FROM flyway_schema_history ORDER BY installed_rank DESC LIMIT 1;')==expected_terminal+'\t1')
+  if has_v30:
+   self.check('real_health_v30_new_tables_created_empty',
+     self.sql('SELECT (SELECT COUNT(*) FROM prp_wellness_meal_analyses) + (SELECT COUNT(*) FROM prp_wellness_meal_item_nutrients);')=='0')
   migration_history=self.sql('SELECT installed_rank,version,checksum,success FROM flyway_schema_history ORDER BY installed_rank;')
+  # /api/health may return 200 before AdminBootstrap's ApplicationRunner inserts the initial owner.
+  for _ in range(30):
+   owner_id=self.sql("SELECT id FROM prp_users WHERE username='ci_health_owner';")
+   if owner_id.isdecimal():break
+   if self.process.poll() is not None:raise RuntimeError('REAL_HEALTH_BOOTSTRAP_PROCESS_EXITED')
+   time.sleep(1)
+  else:raise RuntimeError('REAL_HEALTH_BOOTSTRAP_TIMEOUT')
+  self.check('real_health_bootstrap_owner_ready',True)
   self.stop_java()
   self.sql("UPDATE prp_users SET is_admin=0 WHERE username='ci_health_owner'; INSERT INTO prp_users(username,display_name,password_hash,is_admin,enabled) SELECT 'ci_health_other','Synthetic other',password_hash,0,1 FROM prp_users WHERE username='ci_health_owner';")
   owner=int(self.sql("SELECT id FROM prp_users WHERE username='ci_health_owner';"));self.check('real_health_owner_is_normal_synthetic',self.sql("SELECT is_admin FROM prp_users WHERE id="+str(owner))=='0')
@@ -117,7 +143,17 @@ def exercise(app,opener_factory,cert,key,keycloak_password,exchange,flow,check):
   if result.get('structuredContent') is not None:return result['structuredContent']
   return json.loads(''.join(x.get('text','') for x in result.get('content',[]) if x.get('type')=='text'))
  status,manifest=rpc(bearer,'tools/list',{});tools=manifest.get('result',{}).get('tools',[])
- check('real_health_signed_token_discovers_exactly_nine',status==200 and len(tools)==9 and all('wellness' in x['name'] for x in tools))
+ model_names={x['name'] for x in tools if x['name']!='prp_chatgpt_wellness_approval'}
+ expected={'prp_wellness_daily','prp_wellness_list','prp_wellness_get','prp_wellness_foods',
+           'prp_prepare_wellness_create','prp_prepare_wellness_update','prp_prepare_wellness_delete',
+           'prp_wellness_draft_status','prp_confirm_wellness_draft'}
+ app_only=next((x for x in tools if x['name']=='prp_chatgpt_wellness_approval'),None)
+ check('real_health_signed_token_discovers_nine_plus_app_only',status==200 and len(tools)==10 and model_names==expected)
+ check('real_health_app_only_approval_visibility',
+       bool(app_only) and app_only.get('_meta',{}).get('ui',{}).get('visibility')==['app'])
+ create_tool=next((x for x in tools if x['name']=='prp_prepare_wellness_create'),None)
+ check('real_health_create_tool_embedded_ui',
+       bool(create_tool) and create_tool.get('_meta',{}).get('ui',{}).get('resourceUri')=='ui://prp/wellness-approval')
  check('real_health_manifest_exact_oauth_scopes',all(x.get('_meta',{}).get('securitySchemes',[{}])[0].get('scopes',[None])[0] in SCOPES for x in tools))
  before=app.sql('SELECT COUNT(*) FROM prp_mcp_write_drafts;')
  today=datetime.date.today().isoformat()
@@ -141,7 +177,11 @@ def exercise(app,opener_factory,cert,key,keycloak_password,exchange,flow,check):
   return {'metric':{'measuredOn':today,'weightKg':71 if after else 70,'bodyFatPct':20,'waistCm':80}}
  for entity in ('meal','exercise','metric'):
   draft=tool('prp_prepare_wellness_create',{'entity':entity,'input':create_input(entity)})
-  check('real_health_approval_url_exact_origin',(base+'/prp/me/mcp-approve/'+draft['draftId']) in draft['instruction'])
+  if entity=='meal':
+   check('real_health_meal_inline_approval_instruction','embedded ChatGPT' in draft['instruction'])
+  else:
+   check('real_health_nonmeal_password_approval_instruction',(base+'/prp/me/mcp-approve/'+draft['draftId']) in draft['instruction'])
+   tool('prp_chatgpt_wellness_approval',{'draftId':draft['draftId'],'decision':'approve'},denied=True)
   tool('prp_confirm_wellness_draft',{'draftId':draft['draftId']},denied=True)
   approve(draft);saved=tool('prp_confirm_wellness_draft',{'draftId':draft['draftId']});record_id=saved['saved']['id']
   check('real_health_create_replay_exactly_once',tool('prp_confirm_wellness_draft',{'draftId':draft['draftId']})['alreadySaved'] is True)
