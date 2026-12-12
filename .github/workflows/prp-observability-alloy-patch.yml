@@ -1,0 +1,127 @@
+name: PRP Alloy stable security rebuild
+on:
+  pull_request:
+    branches:
+      - 'spike/observability-residual-reachability-450-20261213'
+    paths:
+      - '.github/workflows/prp-observability-alloy-patch.yml'
+permissions:
+  contents: read
+jobs:
+  build-regress:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Rebuild exact stable upstream with fixed OTel modules
+        run: |
+          set -Eeuo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          git init -q "$work/src"
+          git -C "$work/src" fetch --depth=1 https://github.com/grafana/alloy.git refs/tags/v1.22.1
+          git -C "$work/src" checkout --detach FETCH_HEAD
+          test "$(git -C "$work/src" rev-parse HEAD)" = 0fa97b293b92927a6003e28ad6643b4ad3cf614f
+          cd "$work/src"
+          mkdir -m 0755 "$RUNNER_TEMP/obs-alloy-evidence"
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("Dockerfile")
+          s=p.read_text()
+          anchor="COPY --from=ui-build /ui/dist /src/alloy/internal/web/ui/dist"
+          assert s.count(anchor)==1
+          # Preserve the official full UI and build tags. Use checksum-verified Go modules.
+          block="""ENV GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org GOTOOLCHAIN=go1.27.5
+          RUN mkdir /patch-evidence && go version && test "$(go env GOVERSION)" = go1.27.5 \\
+              && go list -m all > /patch-evidence/root-before.txt \\
+              && (cd collector && go list -m all) > /patch-evidence/collector-before.txt \\
+              && go get go.opentelemetry.io/collector/config/configgrpc@v1.71.0 go.opentelemetry.io/collector/config/confighttp@v1.71.0 \\
+              && go mod verify \\
+              && (cd collector && go get go.opentelemetry.io/collector/config/configgrpc@v1.71.0 go.opentelemetry.io/collector/config/confighttp@v1.71.0 && go mod verify) \\
+              && go list -m all > /patch-evidence/root-after.txt \\
+              && (cd collector && go list -m all) > /patch-evidence/collector-after.txt \\
+              && git diff -- go.mod go.sum collector/go.mod collector/go.sum > /patch-evidence/dependencies.patch \\
+              && test -z "$(git diff --name-only -- . ':!go.mod' ':!go.sum' ':!collector/go.mod' ':!collector/go.sum')"
+          """
+          assert s.count("###\n\nFROM docker.io/library/ubuntu:")==1
+          s=s.split("###\n\nFROM docker.io/library/ubuntu:",1)[0]
+          s=s.replace(anchor,block+anchor)
+          # Use tracked generated collector source rather than regenerate and overwrite module locks.
+          anchor2="SKIP_UI_BUILD=1 \\"
+          assert s.count(anchor2)==1
+          s=s.replace(anchor2,"SKIP_CODE_GENERATION=1 SKIP_UI_BUILD=1 \\")
+          s+="""
+          RUN go version -m /src/alloy/build/alloy > /patch-evidence/buildinfo.txt && \\
+              grep -E 'go.opentelemetry.io/collector/config/configgrpc[[:space:]]+v1.71.0' /patch-evidence/buildinfo.txt && \\
+              grep -E 'go.opentelemetry.io/collector/config/confighttp[[:space:]]+v1.71.0' /patch-evidence/buildinfo.txt && \\
+              cp /src/alloy/go.mod /patch-evidence/root.go.mod && cp /src/alloy/go.sum /patch-evidence/root.go.sum && \\
+              cp /src/alloy/collector/go.mod /patch-evidence/collector.go.mod && cp /src/alloy/collector/go.sum /patch-evidence/collector.go.sum
+          FROM scratch AS output
+          COPY --from=build /src/alloy/build/alloy /alloy
+          COPY --from=build /patch-evidence /evidence
+          """
+          Path("Dockerfile.patch").write_text(s)
+          PY
+          # Build only the upstream binary, without recreating unrelated runtime OS layers.
+          docker buildx build --platform linux/amd64 --target output --build-arg VERSION=v1.22.1-prp-otel1 -f Dockerfile.patch --output "type=local,dest=$work/out" .
+          test -s "$work/out/alloy"
+          cp "$work/out/evidence/"* "$RUNNER_TEMP/obs-alloy-evidence/"
+          cp Dockerfile.patch "$RUNNER_TEMP/obs-alloy-evidence/build.Dockerfile"
+          sha256sum "$work/out/alloy" | tee "$RUNNER_TEMP/obs-alloy-evidence/binary.sha256"
+          ref=grafana/alloy@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9
+          docker pull --platform linux/amd64 "$ref"
+          test "$(docker image inspect -f '{{.Id}}' "$ref")" = sha256:62e4d44f0ed5eb106d9110cba3c00f56739b7f4a7fc57e0d73465adf640340fa
+          mkdir "$work/image"
+          cp "$work/out/alloy" "$work/image/alloy"
+          printf 'FROM %s\nCOPY --chmod=755 --chown=473:473 alloy /bin/alloy\nLABEL org.opencontainers.image.version="1.22.1-prp-otel1"\n' "$ref" > "$work/image/Dockerfile"
+          docker build --network none --pull=false -t obs-alloy-patch:ci "$work/image"
+          echo "OBS_ALLOY_PATCH_ID=$(docker image inspect -f '{{.Id}}' obs-alloy-patch:ci)" >> "$GITHUB_ENV"
+          docker run --rm --network none --user 65532:65532 --cap-drop ALL --security-opt no-new-privileges obs-alloy-patch:ci --version
+      - name: Scan same rebuilt image without exceptions
+        run: |
+          set -Eeuo pipefail
+          test "$(docker image inspect -f '{{.Id}}' obs-alloy-patch:ci)" = "$OBS_ALLOY_PATCH_ID"
+          work="$RUNNER_TEMP/obs-alloy-evidence"
+          docker save obs-alloy-patch:ci -o "$work/image.tar"
+          chmod 644 "$work/image.tar"
+          (cd "$work" && sha256sum image.tar > image.sha256 && cat image.sha256)
+          scanner=ghcr.io/aquasecurity/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+          docker pull --platform linux/amd64 "$scanner"
+          docker run --rm --cap-drop ALL --security-opt no-new-privileges --mount "type=bind,src=$work/image.tar,dst=/image.tar,readonly" "$scanner" image --input /image.tar --scanners vuln --severity HIGH,CRITICAL --ignorefile /dev/null --format json --timeout 10m --exit-code 0 > "$work/report.json"
+          python3 - "$work/report.json" <<'PY'
+          import json,sys
+          targets=json.load(open(sys.argv[1]))["Results"]
+          assert targets
+          rows=[(r["Target"],v["VulnerabilityID"],v["PkgName"],v["Severity"]) for r in targets for v in r.get("Vulnerabilities") or []]
+          for row in rows: print("OBS_ALLOY_PATCH_FINDING="+json.dumps(row))
+          print("OBS_ALLOY_PATCH_HIGH_CRITICAL="+str(len(rows)))
+          assert not rows
+          PY
+      - name: Original P5 pipeline against exact scanned Alloy
+        run: |
+          set -Eeuo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          git archive fb144920b0befbabcf86fbc8a38dc690a469f203 app/observability/p5 | tar -x -C "$work"
+          cd "$work/app/observability/p5"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          p=Path("ci_logs.py")
+          s=p.read_text()
+          def rep(a,b):
+              global s
+              assert s.count(a)==1,a
+              s=s.replace(a,b)
+          rep("grafana/alloy@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9","obs-alloy-patch:ci")
+          rep("sha256:62e4d44f0ed5eb106d9110cba3c00f56739b7f4a7fc57e0d73465adf640340fa",os.environ["OBS_ALLOY_PATCH_ID"])
+          # Local derived image is not a registry digest; adapt only its pull/identity checks.
+          print("OBS_ALLOY_P5_ORIGINAL_SCOPE=synthetic")
+          p.write_text(s)
+          PY
+          python3 ci_logs.py
+          echo "OBS_ALLOY_PATCH_P5=PASS|$OBS_ALLOY_PATCH_ID"
