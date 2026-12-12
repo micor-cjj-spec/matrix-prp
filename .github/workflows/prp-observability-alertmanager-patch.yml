@@ -53,8 +53,9 @@ jobs:
           test -d ui/app/dist/elm
           test -d ui/app/dist/mantine
           test -f template/email.tmpl
-          export GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org GOTOOLCHAIN=go1.27.4
+          export GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org GOTOOLCHAIN=go1.27.5
           go version
+          test "$(go env GOVERSION)" = go1.27.5
           go list -m all > "$work/modules-before"
           go get golang.org/x/net@v0.62.0
           go mod verify
