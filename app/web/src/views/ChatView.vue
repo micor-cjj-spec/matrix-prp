@@ -224,6 +224,8 @@ const preview = ref<AiContextPreview | null>(null)
 const previewVisible = ref(false)
 const previewing = ref(false)
 const confirming = ref(false)
+// Invalidate consent work independently of account authentication; a draft is not a session.
+let contextReviewGeneration = 0
 
 // All chat data is owner-specific, not only the consent modal. Reject pending
 // old-session responses before they can restore a previous owner's messages.
@@ -231,6 +233,7 @@ let chatAuthGeneration = 0
 watch(() => auth.token, (next, previous) => {
   if (next === previous) return
   ++chatAuthGeneration
+  ++contextReviewGeneration
   controller?.abort()
   ++activeSelectionRequest
   photoReviewCanceled()
@@ -303,6 +306,9 @@ function photoReviewCanceled() {
   photoPrivacyOpen.value = false
   preparingPhoto.value = false
 }
+// A synchronous watcher prevents delayed responses surviving edits, including A→B→A changes.
+watch([input, selectedId, selectedScopes, provider, model, chatPhoto, photoSelectionVersion],
+  () => invalidatePreview(), { deep: true, flush: 'sync' })
 async function prepareInlineDiet(content: string) {
   if (sending.value) return
   const generation = chatAuthGeneration
@@ -537,6 +543,7 @@ function bottom() {
 watch(messages, () => { if (!prependingHistory && !showJumpToBottom.value) bottom() }, { deep: true })
 async function select(id: string, automaticRestore = false) {
   if (sending.value || loadingOlder.value) return
+  invalidatePreview()
   const requestId = ++activeSelectionRequest
   const generation = chatAuthGeneration
   try {
@@ -602,6 +609,7 @@ async function loadOlder() {
 }
 function newChat() {
   if (sending.value || loadingOlder.value) return
+  invalidatePreview()
   explicitlyStartedNew = true
   ++activeSelectionRequest
   selectedId.value = null
@@ -619,7 +627,21 @@ function newChat() {
   streamError.value = ''
   historyOpen.value = false
 }
-function invalidatePreview() { preview.value = null }
+function invalidatePreview() {
+  ++contextReviewGeneration
+  preview.value = null
+  previewVisible.value = false
+  previewing.value = false
+  confirming.value = false
+}
+function cancelContextDialog(done: () => void) {
+  invalidatePreview()
+  done()
+}
+function sameContextScopes(scopes: string[]) {
+  return scopes.length === selectedScopes.value.length &&
+    scopes.every((scope, index) => scope === selectedScopes.value[index])
+}
 function removeScope(scope: string) {
   selectedScopes.value = selectedScopes.value.filter(value => value !== scope)
   invalidatePreview()
@@ -636,36 +658,44 @@ function pickMention(item: ContextOption) {
   mentionOpen.value = false
 }
 async function showPreview() {
-  if (!selectedScopes.value.length || sending.value || previewing.value) return
+  if (!selectedScopes.value.length || sending.value || previewing.value || confirming.value || savingModel.value) return
+  invalidatePreview()
+  const ticket = contextReviewGeneration
   const ownerToken = auth.token
   const generation = chatAuthGeneration
+  const current = () => ticket === contextReviewGeneration &&
+    generation === chatAuthGeneration && ownerToken === auth.token
   previewing.value = true
   try {
     const review = await previewAiContext([...selectedScopes.value])
-    // Do not resurrect a private preview from the prior login.
-    if (generation !== chatAuthGeneration || ownerToken !== auth.token) return
+    if (!current()) return
+    if (!sameContextScopes(review.scopes)) throw new Error('Context scope changed')
     preview.value = review
     previewVisible.value = true
     mentionOpen.value = false
   } catch {
-    if (generation === chatAuthGeneration && ownerToken === auth.token) ElMessage.error('数据预览失败，请检查相关应用是否可用')
-  } finally { if (generation === chatAuthGeneration) previewing.value = false }
+    if (current()) ElMessage.error('数据预览失败，请检查相关应用是否可用')
+  } finally { if (current()) previewing.value = false }
 }
 async function confirmShare() {
-  if (!preview.value || confirming.value) return
+  const review = preview.value
+  if (!review || !previewVisible.value || confirming.value || sending.value || savingModel.value) return
   const ownerToken = auth.token
   const generation = chatAuthGeneration
+  const ticket = contextReviewGeneration
+  const current = () => ticket === contextReviewGeneration &&
+    generation === chatAuthGeneration && ownerToken === auth.token
   confirming.value = true
   try {
-    const approved = await confirmAiContext(preview.value.previewId)
-    // A one-time context grant must not be carried into a different session.
-    if (generation !== chatAuthGeneration || ownerToken !== auth.token) return
-    previewVisible.value = false
-    preview.value = null
+    const approved = await confirmAiContext(review.previewId)
+    // Never attach an approved snapshot to a changed draft or cancelled dialog.
+    if (!current() || !previewVisible.value || preview.value !== review || sending.value) return
+    if (!sameContextScopes(approved.scopes)) throw new Error('Context scope changed')
+    invalidatePreview()
     await send(approved.contextToken)
   } catch {
-    if (generation === chatAuthGeneration && ownerToken === auth.token) ElMessage.error('授权已过期或确认失败，请重新预览')
-  } finally { if (generation === chatAuthGeneration) confirming.value = false }
+    if (current()) ElMessage.error('授权已过期或确认失败，请重新预览')
+  } finally { if (current()) confirming.value = false }
 }
 function copy(content: string) {
   void navigator.clipboard?.writeText(content).then(() => ElMessage.success('已复制')).catch(() => ElMessage.error('复制失败'))
@@ -856,7 +886,7 @@ async function send(contextToken?: string) {
   }
 }
 onMounted(() => { void refresh(true); void loadSettings() })
-onBeforeUnmount(() => { ++chatAuthGeneration; controller?.abort(); resetKnowledgeReview(); photoReviewCanceled() })
+onBeforeUnmount(() => { ++chatAuthGeneration; invalidatePreview(); controller?.abort(); resetKnowledgeReview(); photoReviewCanceled() })
 </script>
 
 <template>
@@ -1016,12 +1046,13 @@ onBeforeUnmount(() => { ++chatAuthGeneration; controller?.abort(); resetKnowledg
         @close="historyOpen = false" @retry="refresh()" />
     </el-drawer>
 
-    <el-dialog v-model="previewVisible" title="确认本次共享的数据" width="min(580px, 95vw)" append-to-body>
+    <el-dialog v-model="previewVisible" title="确认本次共享的数据" width="min(580px, 95vw)" append-to-body
+      :before-close="cancelContextDialog">
       <p class="chat-consent-explain">以下是已选数据域的最小化摘要预览。确认后，PRP 助手可在当前这一条消息中按需查询所选模块的其他记录（包括任务标题、账目日期与金额、所选「操作日志」的接口元数据；仅在选择「身体指标」时包含体重记录等），并将查询结果发送给 {{ currentProviderName }}。不会修改数据；如不愿共享该模块其他记录，请取消授权。</p>
       <pre class="chat-preview-data">{{ JSON.stringify(preview?.data ?? {}, null, 2) }}</pre>
       <p class="chat-consent-explain">授权令牌三分钟内有效、只能使用一次。工具调用只限已选模块和当前账户；完整查询内容不另存到聊天历史，但模型回复可能引用它。</p>
       <template #footer>
-        <el-button @click="previewVisible = false">取消</el-button>
+        <el-button @click="invalidatePreview">取消</el-button>
         <el-button type="primary" :loading="confirming" @click="confirmShare">允许仅本次发送</el-button>
       </template>
     </el-dialog>
