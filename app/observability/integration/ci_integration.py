@@ -68,8 +68,30 @@ def verify_sources():
     check(len(paths)==36,"exact-36-source-blobs")
     expected=set(paths)|set(manifest["integration_paths"])
     check(len(expected)==42,"42-authorized-paths")
-    check(set(cmd("git","diff","--name-only",manifest["base"],"HEAD").splitlines())==expected,
-          "exact-diff-scope")
+    # Preserve the exact historical P2 scope and independently verify the
+    # accepted consolidation baseline. Only this test adaptation may differ.
+    consolidated = "5123b1c5410a54206005d3341949d64b3d2a3c4d"
+    historical = "ee34a882c5a1a2296303a1a751a7869eb661b760"
+    consolidated_base = "4397169413cd1c43844c7ac21fddc3016e5dfcba"
+    def changed(base, head):
+        return set(cmd("git", "diff", "--name-only", base, head).splitlines())
+    if cmd("git", "merge-base", "--is-ancestor", consolidated, "HEAD",
+           check=False).returncode == 0:
+        check(changed(manifest["base"], historical) == expected,
+              "exact-historical-p2-diff-scope")
+        baseline_paths = changed(consolidated_base, consolidated)
+        check(len(baseline_paths) == 119 and expected <= baseline_paths,
+              "exact-consolidated-baseline-scope")
+        check(changed(consolidated, "HEAD") ==
+              {"app/observability/integration/ci_integration.py"},
+              "exact-consolidated-adaptation-scope")
+        check(changed(consolidated_base, "HEAD") == baseline_paths,
+              "exact-consolidated-diff-scope")
+        check(cmd("git", "diff", "--name-only", "HEAD") == "",
+              "clean-consolidated-working-tree")
+    else:
+        check(changed(manifest["base"], "HEAD") == expected,
+              "exact-diff-scope")
     config=json.loads((HERE/"prometheus.yml").read_text())
     check(len(config["scrape_configs"])==len(JOBS) and
           {x["job_name"] for x in config["scrape_configs"]}==JOBS,"unique-jobs")
