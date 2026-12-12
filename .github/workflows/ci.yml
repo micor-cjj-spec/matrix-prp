@@ -199,6 +199,8 @@ jobs:
         run: python3 -m unittest discover -s app/scripts -p test_staging_database_evidence.py -v
       - name: Validate offline P3.7.1 evidence intake contract
         run: python3 -m unittest discover -s app/scripts -p test_staging_evidence_intake.py -v
+      - name: Validate current-source CI OCI review intake (offline only)
+        run: python3 -m unittest discover -s app/scripts -p test_staging_ci_oci_review_intake.py -v
       - name: Validate offline P3.7.2 signed runtime, database and module UAT receipts
         run: python3 -m unittest discover -s app/scripts -p test_staging_authenticated_receipts.py -v
       - name: Validate OCI descriptor byte correlation (offline only)
