@@ -71,7 +71,7 @@ jobs:
           test -s "$work/out/alloy"
           cp "$work/out/evidence/"* "$RUNNER_TEMP/obs-alloy-evidence/"
           cp Dockerfile.patch "$RUNNER_TEMP/obs-alloy-evidence/build.Dockerfile"
-          sha256sum "$work/out/alloy" | tee "$RUNNER_TEMP/obs-alloy-evidence/binary.sha256"
+          (cd "$work/out" && sha256sum alloy) | tee "$RUNNER_TEMP/obs-alloy-evidence/binary.sha256"
           ref=grafana/alloy@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9
           docker pull --platform linux/amd64 "$ref"
           test "$(docker image inspect -f '{{.Id}}' "$ref")" = sha256:62e4d44f0ed5eb106d9110cba3c00f56739b7f4a7fc57e0d73465adf640340fa
@@ -120,6 +120,9 @@ jobs:
           rep("grafana/alloy@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9","obs-alloy-patch:ci")
           rep("sha256:62e4d44f0ed5eb106d9110cba3c00f56739b7f4a7fc57e0d73465adf640340fa",os.environ["OBS_ALLOY_PATCH_ID"])
           # Local derived image is not a registry digest; adapt only its pull/identity checks.
+          anchor='                run("docker", "pull", "--platform", "linux/amd64", tag, timeout=300)'
+          rep(anchor,'                if kind=="alloy":\n                    image=json.loads(run("docker","image","inspect",tag))[0]\n                    check(image["Os"]=="linux" and image["Architecture"]=="amd64" and image["Id"]==IMAGE_IDS[kind],"resolved-local-scanned-alloy")\n                    refs[kind]=image["Id"]\n                    continue\n'+anchor)
+          compile(s,str(p),"exec")
           print("OBS_ALLOY_P5_ORIGINAL_SCOPE=synthetic")
           p.write_text(s)
           PY
