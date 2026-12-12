@@ -50,7 +50,7 @@ test('Keycloak diagnostics only inspect disposable localhost, never dump authent
 
 test('synthetic Python OAuth browser ignores hosted-runner proxy for localhost-only services', () => {
   assert.match(pkceBrowser, /from urllib\.request import .*ProxyHandler/)
-  assert.match(pkceBrowser, /build_opener\(ProxyHandler\(\{\}\), HTTPSHandler\(context=context\)/)
+  assert.match(pkceBrowser, /build_opener\(ProxyHandler\(\{\}\), LoopbackHTTPSHandler\(context=context\)/)
   assert.match(pkceBrowser, /HTTPCookieProcessor\(CookieJar\(\)\), SafeRedirect\(\)/)
   assert.match(pkceBrowser, /wait_ready\(opener, ISSUER \+ "\/\.well-known\/openid-configuration"\)/)
   assert.match(pkceBrowser, /wait_ready\(opener, "https:\/\/prp-e2e\.localhost\/api\/health"\)/)
