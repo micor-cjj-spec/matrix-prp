@@ -11,7 +11,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
@@ -65,8 +66,8 @@ public final class PersonalOsPlanningAdviceService {
     private final long userTokens;
     private final int globalRequests;
     private final long globalTokens;
-    private final ConcurrentHashMap<String, Grant> previews = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, Grant> approvals = new ConcurrentHashMap<>();
+    private final PersonalOsGrantRegistry<Grant> grants = new PersonalOsGrantRegistry<>(
+        MAX_PENDING, Grant::expiresAtMillis, System::currentTimeMillis);
 
     public PersonalOsPlanningAdviceService(
         PersonalOsPlanningPreviewService previewService, AiSettingsService settings,
@@ -94,26 +95,23 @@ public final class PersonalOsPlanningAdviceService {
             previewService.preview(goalId, includePersonalFacts);
         String serialized = snapshotJson(snapshot);
         AiSettingsStore.Selection model = settings.selection(owner);
-        purgeExpired();
-        if (previews.size() + approvals.size() >= MAX_PENDING) {
-            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
-                "Too many pending personal planning reviews");
-        }
         String id = UUID.randomUUID().toString();
         Grant grant = new Grant(owner, goalId, includePersonalFacts, snapshot,
             serialized, model.provider(), model.model(), System.currentTimeMillis() + TTL_MILLIS);
-        previews.put(id, grant);
+        if (!grants.putPreview(id, grant)) {
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
+                "Too many pending personal planning reviews");
+        }
         return new Review(id, goalId, grant.provider(), grant.model(), snapshot, grant.expiresAtMillis());
     }
 
     /** The caller must actively confirm the EXACT previewed snapshot/model. */
     public Approved confirm(long goalId, String previewId) {
         long owner = CurrentUser.id();
-        Grant grant = previews.get(requireToken(previewId));
+        Grant grant = grants.peek(requireToken(previewId), false);
         requireGrant(grant, owner, goalId);
-        if (!previews.remove(previewId, grant)) throw invalid();
         String token = UUID.randomUUID().toString();
-        approvals.put(token, grant);
+        if (!grants.approve(previewId, token, grant)) throw invalid();
         return new Approved(token, goalId, grant.provider(), grant.model());
     }
 
@@ -125,9 +123,9 @@ public final class PersonalOsPlanningAdviceService {
     public Advice suggest(long goalId, String modelToken) {
         long owner = CurrentUser.id();
         String token = requireToken(modelToken);
-        Grant grant = approvals.get(token);
+        Grant grant = grants.peek(token, true);
         requireGrant(grant, owner, goalId);
-        if (!approvals.remove(token, grant)) throw invalid();
+        if (!grants.consume(token, grant)) throw invalid();
 
         var latest = previewService.preview(goalId, grant.includeFacts());
         if (!grant.snapshot().equals(latest) || !grant.snapshotJson().equals(snapshotJson(latest))) {
@@ -255,9 +253,6 @@ public final class PersonalOsPlanningAdviceService {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST,
             "Planning approval missing, expired, wrong owner/model/goal, or already used");
     }
-    private void purgeExpired() {
-        long now = System.currentTimeMillis();
-        previews.entrySet().removeIf(x -> x.getValue().expiresAtMillis() <= now);
-        approvals.entrySet().removeIf(x -> x.getValue().expiresAtMillis() <= now);
-    }
+    @PostConstruct void startGrantCleanup() { grants.startCleanup(15_000); }
+    @PreDestroy void stopGrantCleanup() { grants.close(); }
 }
