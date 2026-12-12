@@ -18,3 +18,5 @@ Playwright launches the local Vite dev server at `127.0.0.1:4173` and mocks `/ap
 Vitest currently protects session restoration, offline-versus-expired tokens and 3 MB food-photo boundaries. E2E tests cover unauthenticated redirects, mocked login return path and rejecting nonadmin navigation.
 
 A CI run must use the committed `package-lock.json` with `npm ci`, never an unlocked install. Add browser tests only with isolated fixtures and no production-mutation endpoints.
+
+Current baseline: all accepted images are redrawn (including <=3 MB); the tests must not restore original-file uploads. Browser requests are limited to the local fixture origin, service workers are blocked, and the Vite proxy points only to a non-service loopback port. No reuse of a pre-existing server.

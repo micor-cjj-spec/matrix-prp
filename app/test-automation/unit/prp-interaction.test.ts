@@ -41,9 +41,9 @@ describe('auth session error classification', () => {
 })
 
 describe('safe meal photo preprocessing', () => {
-  it('retains compliant images but converts larger source images', () => {
+  it('always re-encodes even compliant images to remove private metadata', () => {
     expect(photoDisposition({ name: 'meal.jpg', type: 'image/jpeg', size: AI_PHOTO_MAX_BYTES }))
-      .toBe('keep')
+      .toBe('convert')
     expect(photoDisposition({ name: 'meal.jpg', type: 'image/jpeg', size: AI_PHOTO_MAX_BYTES + 1 }))
       .toBe('convert')
     expect(photoDisposition({ name: 'meal.heic', type: 'image/heic', size: 1_024 }))

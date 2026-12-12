@@ -12,6 +12,7 @@ export default defineConfig({
     : 'list',
   use: {
     baseURL: localUrl,
+    serviceWorkers: 'block',
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },
@@ -19,7 +20,8 @@ export default defineConfig({
   webServer: {
     command: 'npm --prefix ../web run dev -- --host 127.0.0.1 --port 4173 --strictPort',
     url: localUrl + '/login',
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: false,
+    env: { VITE_APP_BASE: '/', VITE_API_PROXY_TARGET: 'http://127.0.0.1:1' },
     timeout: 120_000,
   },
 })

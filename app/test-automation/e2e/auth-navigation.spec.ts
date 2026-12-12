@@ -5,9 +5,11 @@ const profile = {
 }
 
 async function stubBackend(page: Page) {
-  await page.route('**/api/**', async route => {
+  await page.route('**/*', async route => {
     const request = route.request()
-    const pathname = new URL(request.url()).pathname
+    const url = new URL(request.url())
+    if (url.origin !== 'http://127.0.0.1:4173') return route.abort('blockedbyclient')
+    const pathname = url.pathname
     // The route glob also matches Vite source modules such as /src/api/auth.ts.
     // Mock only actual HTTP API URLs; loading a TS module as JSON blanks the app.
     if (!pathname.startsWith('/api/')) return route.continue()
