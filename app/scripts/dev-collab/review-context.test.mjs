@@ -530,7 +530,26 @@ test('attested historical close is owner-Issue-only, reuses exact #529 proof and
   if(route.endsWith('/rulesets/28050327'))delete x.bypass_actors
   return x
  }
- const result=trustedReviewContext(snapshot,cmd,env,load,proof)
+ let policyReads=0
+ const result=trustedReviewContext(snapshot,cmd,env,route=>{
+  if(route.endsWith('/rulesets/28050327'))policyReads++
+  return load(route)
+ },proof)
+ assert.equal(policyReads,2)
+ let finalPolicyReads=0
+ assert.throws(()=>trustedReviewContext(snapshot,cmd,env,route=>{
+  const x=load(route)
+  if(route.endsWith('/rulesets/28050327')&&++finalPolicyReads===2)x.updated_at='2026-11-25T05:48:00.000Z'
+  return x
+ },proof),e=>e.code==='OWNER_RULESET_ATTESTATION_POLICY')
+ const expiredAt=new Date(Date.now()-660000).toISOString()
+ const expiredNote=HISTORICAL_529_PREFIX+buildOwnerRulesetAttestation(policy(),{
+  requestId:id,action:'close',requirementId:req,taskId:null,prNumber:529,headSha:h529.head,
+  stateVersion:49,mainSha:branchSha,stateSha,observedAt:expiredAt})
+ assert.throws(()=>trustedReviewContext(snapshot,{...cmd,note:expiredNote},env,load,
+  {...proof,note:expiredNote}),e=>e.code==='OWNER_RULESET_ATTESTATION_EXPIRED')
+ assert.throws(()=>trustedReviewContext(snapshot,cmd,{...env,GITHUB_RUN_ATTEMPT:'2'},load,proof),
+  e=>e.code==='OWNER_RULESET_WORKFLOW_RUN')
  assert.equal(result.ownerRulesetAttested,true);assert.equal(result.historical529Verified,true)
  assert.throws(()=>trustedReviewContext(snapshot,cmd,ctx,load),e=>e.code==='HISTORICAL_529_EXPLICIT_MANUAL_CLOSE_REQUIRED')
  assert.throws(()=>trustedReviewContext(snapshot,cmd,env,load,{...proof,historical529:false}),e=>e.code==='UNTRUSTED_REVIEW_ENTRYPOINT')
