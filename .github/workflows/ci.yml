@@ -237,8 +237,10 @@ jobs:
           MYSQL_PWD=ci-root-password mysql -h 127.0.0.1 -uroot -e "
             CREATE DATABASE matrix_prp_flyway CHARACTER SET utf8mb4;
             CREATE DATABASE matrix_prp_legacy CHARACTER SET utf8mb4;
+            CREATE DATABASE matrix_prp_flyway_v29_v31 CHARACTER SET utf8mb4;
             GRANT ALL PRIVILEGES ON matrix_prp_flyway.* TO 'matrix_prp'@'%';
-            GRANT ALL PRIVILEGES ON matrix_prp_legacy.* TO 'matrix_prp'@'%';"
+            GRANT ALL PRIVILEGES ON matrix_prp_legacy.* TO 'matrix_prp'@'%';
+            GRANT ALL PRIVILEGES ON matrix_prp_flyway_v29_v31.* TO 'matrix_prp'@'%';"
           for schema in app/docker/mysql/init/*.sql; do
             MYSQL_PWD=ci-app-password mysql --default-character-set=utf8mb4 -h 127.0.0.1 -u matrix_prp matrix_prp_legacy < "$schema"
           done
@@ -253,11 +255,12 @@ jobs:
         env:
           MATRIX_PRP_FLYWAY_FRESH_URL: jdbc:mysql://127.0.0.1:3306/matrix_prp_flyway?useSSL=false
           MATRIX_PRP_FLYWAY_LEGACY_URL: jdbc:mysql://127.0.0.1:3306/matrix_prp_legacy?useSSL=false
+          MATRIX_PRP_FLYWAY_V29_V31_URL: jdbc:mysql://127.0.0.1:3306/matrix_prp_flyway_v29_v31?useSSL=false
           MATRIX_PRP_FLYWAY_DB_USER: matrix_prp
           MATRIX_PRP_FLYWAY_DB_PASSWORD: ci-app-password
         run: |
           chmod +x mvnw
-          ./mvnw -B -Dtest=FlywayMigrationIT test
+          ./mvnw -B -Dtest=FlywayMigrationIT,FlywayV29ToV31IT test
 
   keycloak-oauth-ephemeral:
     # Every main candidate; disposable runner only, never PRP production.
