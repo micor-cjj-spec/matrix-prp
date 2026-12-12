@@ -34,7 +34,7 @@ export function trustedReviewContext(snapshot,command,env,api,issueProof,receipt
   check(command.type==='accept'||command.type==='close'||command.type==='capture_receipt','INVALID_REVIEW_ACTION')
   const manual=env.GITHUB_EVENT_NAME==='workflow_dispatch' && env.GITHUB_WORKFLOW_REF===REPO+'/.github/workflows/prp-collab-coordinator.yml@refs/heads/main'
   const issue=env.GITHUB_EVENT_NAME==='issues' && env.GITHUB_EVENT_ACTION==='opened' && env.GITHUB_WORKFLOW_REF===REPO+'/.github/workflows/prp-collab-issue-ingress.yml@refs/heads/main'
-  check(SHA.test(env.GITHUB_SHA||'') && (manual || (issue && ['accept','capture_receipt'].includes(command.type))),'UNTRUSTED_REVIEW_ENTRYPOINT')
+  check(SHA.test(env.GITHUB_SHA||'') && (manual || (issue && (['accept','capture_receipt'].includes(command.type)||(command.type==='close'&&issueProof?.historical529===true)))),'UNTRUSTED_REVIEW_ENTRYPOINT')
   const root='repos/'+REPO
   const historical446=issueProof?.historical446===true
   const marked=typeof command.note==='string'&&command.note.startsWith(HISTORICAL_446_PREFIX)
@@ -47,9 +47,14 @@ export function trustedReviewContext(snapshot,command,env,api,issueProof,receipt
   const marked271=typeof command.note==='string'&&command.note.startsWith(HISTORICAL_271_PREFIX)
   check(marked271===historical271&&(!historical271||issue&&command.type==='accept'&&!historical446&&!capture&&!receiptAccept),'HISTORICAL_271_EXPLICIT_ISSUE_REQUIRED')
   const historical529=typeof command.note==='string'&&command.note.startsWith(HISTORICAL_529_PREFIX)
-  check(!historical529||(manual&&command.type==='close'&&command.note===HISTORICAL_529_PREFIX&&
-    !historical446&&!historical271&&!capture&&!receiptAccept),'HISTORICAL_529_EXPLICIT_MANUAL_CLOSE_REQUIRED')
-  const ownerNote=historical271?command.note.slice(HISTORICAL_271_PREFIX.length):historical446?command.note.slice(HISTORICAL_446_PREFIX.length):
+  const issue529=issue&&issueProof?.historical529===true
+  check(!issue529||historical529,'HISTORICAL_529_EXPLICIT_ISSUE_REQUIRED')
+  check(!historical529||(command.type==='close'&&!historical446&&!historical271&&!capture&&!receiptAccept&&
+    ((manual&&command.note===HISTORICAL_529_PREFIX&&!issueProof)||
+      (issue529&&command.note.startsWith(HISTORICAL_529_PREFIX+OWNER_NOTE)&&
+       issueProof.stateSha==='40548aaf0f53f795f7e763399d215a689d9d3e20'&&
+       issueProof.expectedVersion===49))),'HISTORICAL_529_EXPLICIT_MANUAL_CLOSE_REQUIRED')
+  const ownerNote=issue529?command.note.slice(HISTORICAL_529_PREFIX.length):historical271?command.note.slice(HISTORICAL_271_PREFIX.length):historical446?command.note.slice(HISTORICAL_446_PREFIX.length):
     receiptAccept?command.note.slice(RECEIPT_ACCEPT_PREFIX.length):command.note
   const requirePolicy=()=>{
     const rule=api(root+'/rulesets/28050327')
@@ -58,7 +63,7 @@ export function trustedReviewContext(snapshot,command,env,api,issueProof,receipt
     // Redacted evidence is supported only by the existing authenticated Issue
     // transaction, which revalidates the original event and evidence before CAS.
     // The manual coordinator lacks that final review boundary; no fallback there.
-    check(issue&&['accept','capture_receipt'].includes(command.type)&&noteIsOwner&&issueProof?.actorId===OWNER_ID&&
+    check(issue&&(['accept','capture_receipt'].includes(command.type)||(command.type==='close'&&issue529))&&noteIsOwner&&issueProof?.actorId===OWNER_ID&&
       Number.isSafeInteger(issueProof.sourceIssue)&&issueProof.sourceIssue>0&&
       SHA.test(issueProof.stateSha||'')&&issueProof.stateSha===issueProof.expectedStateSha&&
       issueProof.expectedVersion===snapshot.version&&issueProof.note===command.note,
@@ -140,7 +145,7 @@ export function trustedReviewContext(snapshot,command,env,api,issueProof,receipt
     return {reviewerAuthorized:true,ciVerified:true,mergedIntoIntegration:true,...(policyProof.ownerAttested?{ownerRulesetAttested:true}:{})}
   }
   check(Number.isInteger(command.pr_number)&&SHA.test(command.head_sha),'MISSING_INTEGRATION_PR')
-  if(historical529)verifyHistorical529Binding(snapshot,command)
+  if(historical529)verifyHistorical529Binding(snapshot,issue529?{...command,note:HISTORICAL_529_PREFIX}:command)
   const pr=api(`repos/${REPO}/pulls/${command.pr_number}`)
   const branch=api(`repos/${REPO}/branches/main`)
   check(SHA.test(pr?.merge_commit_sha),'PR_NOT_MERGED')
@@ -188,5 +193,5 @@ export function trustedReviewContext(snapshot,command,env,api,issueProof,receipt
     actorIsRepositoryOwner:true,explicitAcceptance:true,integrationReviewVerified:true
   })
   return {reviewerAuthorized:true,acceptanceApproved:true,integrationReviewVerified:true,
-    ...(historical529?{historical529Verified:true}:{})}
+    ...(historical529?{historical529Verified:true}:{}),...(issue529?{ownerRulesetAttested:true}:{})}
 }
