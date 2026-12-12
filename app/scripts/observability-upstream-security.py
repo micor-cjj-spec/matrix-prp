@@ -20,6 +20,14 @@ GROUPS = {
         "grafana-patch": "grafana/grafana:13.3.3",
         "grafana-minor": "grafana/grafana:13.4.0",
     },
+    "grafana-ubuntu": {
+        "grafana-ubuntu": "grafana/grafana:13.4.0-ubuntu",
+        "grafana-ubuntu-slim": "grafana/grafana:13.4.0-ubuntu-slim",
+    },
+    "supporting": {
+        "alertmanager": "quay.io/prometheus/alertmanager:v0.28.1",
+        "blackbox": "quay.io/prometheus/blackbox-exporter@sha256:ea1c7aa3ef3f307cd03e85f34abb604478ccb90b567fc690da0cd9776da76b13",
+    },
     "logs": {
         "loki": "grafana/loki@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e",
         "alloy": "grafana/alloy@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9",
