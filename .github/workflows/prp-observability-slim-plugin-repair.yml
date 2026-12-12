@@ -100,7 +100,8 @@ jobs:
               if body is not None: h["Content-Type"]="application/json"
               try:
                   with opener.open(urllib.request.Request(base+path,body,h,method=method),timeout=10) as res:
-                      return res.status,json.loads(res.read())
+                      raw=res.read()
+                      return res.status,json.loads(raw) if raw else {}
               except urllib.error.HTTPError as e:
                   return e.code,{}
           def api(base,path,headers=None,method="GET",data=None):
