@@ -111,3 +111,19 @@ boundaries are not live acceptance.
 Current main 58f318e7 does not change any of the 22 existing remote-executor,
 workflow, or production-hold blob entries compared with 5a67eeca. Final
 candidate synchronization and install provenance are still required.
+
+## Closed installation candidate (no live activation)
+
+install_candidate.py produces an exact-commit inventory (14 files) with
+SHA256, checks Git regular-file modes and blob identities, compiles Python
+without executing it, and supports a locally invoked closed installation.
+The latter requires the exact candidate bytes and installer on current main,
+the unchanged publication-hold blob, closed V1/V1.1 gates, relay false, idle
+existing units, absent new units and no preexisting destination. It creates
+only dedicated directories and fixed package files, with no overwrite. It
+does not initialize a DB, issue grants, provision private keys, install SSH
+ingress, modify GitHub variables, reload systemd, start or enable any unit.
+A partial install is blocked for reconciliation rather than overwritten.
+No user operation is requested until the reviewed candidate has passed CI.
+The tests use a disposable local installation root and mock Git object I/O;
+actual target installation and activation are separate acceptance gates.
