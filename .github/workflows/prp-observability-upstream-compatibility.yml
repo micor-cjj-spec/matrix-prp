@@ -1,0 +1,35 @@
+name: PRP observability upstream image compatibility
+on:
+  pull_request:
+    branches:
+      - 'feat/observability-v1-consolidated-20261212'
+    paths:
+      - 'app/scripts/observability-upstream-compatibility.py'
+      - '.github/workflows/prp-observability-upstream-compatibility.yml'
+permissions:
+  contents: read
+jobs:
+  upstream-compatibility:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        group: [smoke, capacity, pilot, p2, alerts]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Exercise existing canonical suite against exact scanned image IDs
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          work="$(mktemp -d "$RUNNER_TEMP/obs-compat-XXXXXX")"
+          rmdir "$work"
+          script="$GITHUB_WORKSPACE/app/scripts/observability-upstream-compatibility.py"
+          git worktree add --detach "$work" fb144920b0befbabcf86fbc8a38dc690a469f203
+          trap 'git -C "$GITHUB_WORKSPACE" worktree remove --force "$work"' EXIT
+          cd "$work"
+          PYTHONDONTWRITEBYTECODE=1 python3 "$script" ${{ matrix.group }}
