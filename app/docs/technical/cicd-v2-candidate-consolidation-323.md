@@ -44,3 +44,18 @@ provenance, live runtime identity, or a real UAT. No new workflow, registry
 credential, trusted signer, deploy path or production authorization. A revision
 label is a consistency claim, not a signed source attestation. Existing P3.6
 review stays BLOCKED/HELD; even complete synthetic input cannot set VERIFIED.
+
+## S6 v2 status projection (follow-up)
+
+The existing build_review optionally accepts a version-2, sanitized operator
+observation plus explicit evaluation time. It retains separate basic delivery
+status (claim), current and last reported runtime status, full acceptance,
+and production release state. The original #411 static blocked-only validator
+is not reused as live input. Stale observations cannot assert current running.
+Mixed service source commits, missing platform manifest digest, absent build
+tree/archive binding, failed Flyway, missing OCI bytes/runtime correlation, or
+incomplete business/database/read-smoke evidence produce explicit findings.
+A completed basic environment does not make any gate pass. All source trust,
+stage verification, production and deployment flags remain false; the output
+hash provides only integrity. No workflow, collector activation, signer,
+credential, or deployment changes. No current host state is inferred from CI.

@@ -4,6 +4,7 @@ from staging_build_evidence import assess_build
 from staging_runtime_evidence import assess_runtime
 from staging_database_evidence import assess_database
 from staging_oci_evidence import assess_oci_evidence
+from staging_s6_status import project_s6
 from release_evidence import markdown as inventory_markdown
 
 FIELDS = {"schemaVersion", "source", "state", "candidate", "bindingDigest",
@@ -25,7 +26,8 @@ SMOKE_STATES = {"API_SMOKE_PASS", "API_SMOKE_INCOMPLETE", "BLOCKED_RUNNER",
 
 def build_review(bundle, projection, *, build_snapshot=None, expected_jobs=None, now=None,
                  runtime_snapshot=None, runtime_now=None, database_snapshot=None, database_now=None,
-                 oci_snapshot=None, oci_now=None):
+                 oci_snapshot=None, oci_now=None,
+                 s6_observation=None, s6_now=None):
     """Combine existing inventory and untrusted projection without promoting any gate."""
     report = inventory(bundle)
     exact(projection, FIELDS, "offline staging projection")
@@ -140,6 +142,13 @@ def build_review(bundle, projection, *, build_snapshot=None, expected_jobs=None,
             if row["status"] == "pass":
                 row.update(status="pending", reason="INDEPENDENT_PROOF_NOT_ESTABLISHED")
     report["blockers"] = list(dict.fromkeys(blockers))
+    if s6_observation is not None:
+        s6 = project_s6(report, s6_observation, s6_now)
+        report["s6_status"] = s6
+        report["blockers"] = list(dict.fromkeys(report["blockers"] +
+                                               ["s6:" + f for f in s6["findings"]]))
+    elif s6_now is not None:
+        raise ValueError("Incomplete S6 observation parameters")
     return report
 
 
@@ -156,6 +165,7 @@ def unified_markdown(report):
             ("Read smoke", "offline_staging_projection", "Staging owner (#396)"),
             ("CI and artifact", "offline_build_review", "CI / build maintainer"),
             ("OCI descriptor bytes", "offline_oci_review", "CI / build maintainer"),
+            ("S6 environment status", "s6_status", "Staging owner / CI maintainer"),
             ("Runtime and UAT", "offline_runtime_review", "Staging owner / module owner"),
             ("Migration, restore, risk", "offline_database_review", "Database / security reviewer")):
         lines.append("| " + title + " | " + ("Assertions reviewed; unverified" if field in report else

@@ -203,6 +203,8 @@ jobs:
         run: python3 -m unittest discover -s app/scripts -p test_staging_authenticated_receipts.py -v
       - name: Validate OCI descriptor byte correlation (offline only)
         run: python3 -m unittest discover -s app/scripts -p test_staging_oci_evidence.py -v
+      - name: Validate S6 environment and candidate status separation (offline only)
+        run: python3 -m unittest discover -s app/scripts -p test_staging_s6_status.py -v
       - name: Validate legacy S0 inventory and report contract (synthetic only)
         run: |
           python3 -m unittest discover -s app/scripts -p test_unified_staging_inventory_readonly.py -v
