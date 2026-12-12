@@ -69,7 +69,7 @@ def verify_sources():
     expected=set(paths)|set(manifest["integration_paths"])
     check(len(expected)==42,"42-authorized-paths")
     # Preserve the exact historical P2 scope and independently verify the
-    # accepted consolidation baseline. Only the two documented CI adaptations may differ.
+    # accepted consolidation baseline, two CI adaptations and exact P5/P6 source extensions.
     consolidated = "5123b1c5410a54206005d3341949d64b3d2a3c4d"
     historical = "ee34a882c5a1a2296303a1a751a7869eb661b760"
     consolidated_base = "4397169413cd1c43844c7ac21fddc3016e5dfcba"
@@ -82,12 +82,43 @@ def verify_sources():
         baseline_paths = changed(consolidated_base, consolidated)
         check(len(baseline_paths) == 119 and expected <= baseline_paths,
               "exact-consolidated-baseline-scope")
-        check(changed(consolidated, "HEAD") ==
-              {"app/observability/integration/ci_integration.py",
-               "app/observability/ci_capacity.py"},
-              "exact-consolidated-adaptation-scope")
-        check(changed(consolidated_base, "HEAD") == baseline_paths,
-              "exact-consolidated-diff-scope")
+        adaptations = {"app/observability/integration/ci_integration.py", "app/observability/ci_capacity.py"}
+        previous = "70cd82f6f97a648435b7d952f295cc888500d786"
+        p5 = "3ee708424534e453d3a93a12315a44d18a7a2db2"
+        p6 = "fa7a7479402f1d2a3067d47f86a177d46877927b"
+        preservation = "ad11915fb0e251555a7866c4f14b1ed0972ea667"
+        extra_sources = {
+            p5: {".github/workflows/prp-observability-p5.yml", "app/observability/p5/README.md", "app/observability/p5/ci_logs.py", "app/observability/p5/config.alloy", "app/observability/p5/loki.yml", "app/observability/p5/projection.py", "app/observability/p5/test_projection.py"},
+            p6: {"app/scripts/sync-features.mjs", "app/web/package.json", "app/web/src/router/index.ts", "app/web/src/views/MeView.vue", "app/docs/technical/observability-navigation.md", "app/web/scripts/observability-navigation.test.mjs", "app/web/src/utils/observabilityNavigation.ts", "app/web/src/views/ObservabilityView.vue"},
+            preservation: {"app/observability/consolidation/source-preservation.json"},
+        }
+        extra_paths = set().union(*extra_sources.values())
+        check(len(extra_paths) == 16 and not (extra_paths & baseline_paths),
+              "exact-p5-p6-and-preservation-scope")
+        check(changed(consolidated, previous) == adaptations,
+              "exact-previous-adaptation-scope")
+        for source in (previous, p5, p6, preservation):
+            check(cmd("git", "merge-base", "--is-ancestor", source, "HEAD",
+                      check=False).returncode == 0, "retained-source-" + source[:8])
+        check(changed(consolidated_base, p5) == extra_sources[p5] and
+              changed(consolidated_base, p6) == extra_sources[p6],
+              "exact-original-p5-p6-paths")
+        check(changed(consolidated, "HEAD") == adaptations | extra_paths,
+              "exact-consolidated-adaptation-and-extension-scope")
+        check(changed(consolidated_base, "HEAD") == baseline_paths | extra_paths,
+              "exact-135-path-final-scope")
+        def entry(ref, path):
+            return cmd("git", "ls-tree", ref, "--", path)
+        for path in baseline_paths - {"app/observability/integration/ci_integration.py"}:
+            check(entry("HEAD", path) == entry(previous, path),
+                  "preserved-canonical-" + path)
+        for source, source_paths in extra_sources.items():
+            for path in source_paths:
+                check(entry("HEAD", path) == entry(source, path),
+                      "preserved-extension-" + path)
+        hold = "app/deploy/publication-hold.json"
+        check(entry("HEAD", hold) == entry(consolidated_base, hold),
+              "unchanged-production-hold")
         check(cmd("git", "diff", "--name-only", "HEAD") == "",
               "clean-consolidated-working-tree")
     else:
