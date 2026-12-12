@@ -271,3 +271,17 @@ class IntakeTests(unittest.TestCase):
         self.assertEqual((p,e),(pp,ee))
         out["p36_build_review"]["findings"].append("tampered")
         self.assertEqual((p,e),(pp,ee))
+
+    def test_read_smoke_equal_counts_do_not_replace_fixed_inventory(self):
+        # Port the negative coverage from the independent #448 review.
+        for api_passed, checks_executed in ((9, 9), (11, 11), (10, 10)):
+            with self.subTest(api_passed=api_passed, checks_executed=checks_executed):
+                p, e = fixture()
+                e["operator"].update(api_passed=api_passed, checks_executed=checks_executed)
+                self.check(p, e, "READ_SMOKE_NOT_PASS")
+
+    def test_same_comment_cannot_assert_cutover_and_smoke(self):
+        p, e = fixture()
+        e["operator"]["smoke_comment_id"] = e["operator"]["cutover_comment_id"]
+        with self.assertRaises(ValueError):
+            self.check(p, e)

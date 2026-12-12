@@ -1,0 +1,26 @@
+# CI/CD V2 candidate consolidation (#323)
+
+## Scope and source custody — 2026-12-12
+
+Candidate is repository/offline review only, based on dev `4397169413cd1c43844c7ac21fddc3016e5dfcba`. This does not authorize any deployment, shared-environment write, credential registration, signer provisioning, or production release. Preserve publication-hold unchanged. No new workflow; reuse CI deployment-gate-tests and existing offline smoke workflow.
+
+| Source | Exact historical HEAD | Disposition |
+| --- | --- | --- |
+| #449 (includes #447) | `ec9fcc8975c209c916922cba398685f2a0974c50` | Six original source/test/doc paths, with two additional negative intake tests; existing additive CI steps retained. Canonical review lineage; trust store remains empty. |
+| #398 | `b70007badf3d2229dc0ed47d13105cd11be50f3c` | Four exact script/test blobs; synthetic tests added to existing CI rather than introducing historical dispatch workflow. Historical fixed ports and resource thresholds are screening only and do not cover the current 23080 ingress; do not run on host without separate authorization and target/pin review. |
+| #456 | `94e209301dfbeaf3843e2b77830229ca84410cdd` | Six exact source/test/fixture/doc blobs and exact offline-only workflow additions. Explicit interactive operator adapter is retained for source review, not invoked by CI; its historical image pins must be refreshed and independently reviewed before any live use. |
+| #448 | `671657efcc21df270bda574bcfbbd1c5579d683a` | Keep original branch and all four original blobs. Do not introduce competing intake/adapter: historical review found missing #430 witness path, unbound projection artifact digest and insufficient fixed smoke-count binding. Canonical #449 tests cover run/attempt, archive versus ZIP, candidate/images, restore and ordinary-owner/device/cleanup claims; extra fixed-count and duplicate-comment negatives added. Remaining adapter correlation, identity/findings and cross-module signed receipt mapping are follow-up review, not declared resolved. |
+| #411 | `1b07b3d7d3aeeef5ebd70242ed4fa6787097ed3a` | Archived review-only four paths remain at exact historical ref; stale snapshot not promoted, validator never represented live state. |
+
+## Evidence boundaries
+
+#396 basic environment delivery completed, runtime running, original full acceptance BLOCKED. Backend c99a7e52c5e8957877435bb3ca07eb7a9365cac1 and Gateway 7c91309e9cc02cd6efc1826fdb6945e5304d81a8 are different source commits. Image config IDs are not OCI manifest digests; neither ZIP nor inner archive digest may substitute for manifest digest. Existing #396 read-only smoke 9 groups/11 checks, browser, dual-owner CRUD, isolated restore and backend rollback are historical evidence with individual target bindings, not a new exact candidate acceptance. Current #449 policy is constrained to its historical witness profile; cannot simply reuse claims for current candidate. #456 advisory output is not authenticated. Do not promote to VERIFIED or LIVE. No trust keys, replay store, remote or actual live execution is introduced by this consolidation.
+
+## Remaining acceptance
+
+1. Validate candidate exact-head/merge-tree CI, all existing offline tests and independent source/security review; do not carry old CI to changed HEAD.
+2. Extend current evidence model to distinguish OCI platform manifest digest, image index digest (if applicable), image config digest, Actions ZIP digest and inner release archive digest; verify bytes and exact source/runtime correspondence in an approved isolated exercise.
+3. Project S6 runtime and delivery states separately from full acceptance; bind all positive observations to exact candidate, target, evidence type, freshness, signer provenance and independent verification. Reject mixed source, stale, missing or unverifiable evidence. Reuse existing workflow and #323 release governance; no automatic privilege or deploy action.
+4. Review historical PR closure only after the preserved source/test candidate is validated and any remaining unique semantics are dispositioned. Do not delete branches. No main/dev merge or live workflow enablement authorized here.
+
+References: #396 closeout and #323 handoff, #448 reconciliation comment 7179743067, #411 archive comment 7654287473.
