@@ -81,6 +81,20 @@ export function applyAuthenticatedIssue(snapshot,validated,now,verifyRemote=()=>
    context.ciVerified=true
    context.mergedIntoIntegration=true
  }
+ if(command.type==='close'){
+   check(validated.historical529===true&&validated.ownerPolicy===true&&
+     snapshot.version===49&&snapshot.status==='ACTIVE'&&snapshot.tasks.length===9&&
+     snapshot.tasks.every(t=>t.status==='DONE')&&command.task_id===undefined&&
+     command.pr_number===529&&command.head_sha==='4397169413cd1c43844c7ac21fddc3016e5dfcba'&&
+     validated.expectedStateSha==='40548aaf0f53f795f7e763399d215a689d9d3e20'&&
+     typeof command.note==='string'&&command.note.startsWith('PRP_HISTORICAL_529_V1:PRP_RULESET_ATTESTATION_V1:')&&
+     reviewedEvidence?.reviewerAuthorized===true&&reviewedEvidence?.acceptanceApproved===true&&
+     reviewedEvidence?.integrationReviewVerified===true&&reviewedEvidence?.historical529Verified===true&&
+     reviewedEvidence?.ownerRulesetAttested===true,'ISSUE_CLOSE_TRUSTED_REVIEW_REQUIRED')
+   context.reviewerAuthorized=true
+   context.acceptanceApproved=true
+   context.integrationReviewVerified=true
+ }
  if(command.type==='register_task')
    check(validated.taskIssueVerified===true,'ISSUE_TASK_NOT_VERIFIED')
  if(['checkpoint','handoff','takeover'].includes(command.type)){
@@ -307,7 +321,7 @@ async function main(){
  // accept requests; never weaken the accept proof or permit a fallback.
  let loadReview=null
  let verifiedReview=null
- if(validated.command.type==='accept'&&!alreadyApplied){
+ if(['accept','close'].includes(validated.command.type)&&!alreadyApplied){
    const {trustedReviewContext,ghApi}=await import('./review-context.mjs')
    if(validated.historical415===true){
      const {trustedHistorical415Context}=await import('./review-historical-owner-415.mjs')
@@ -317,10 +331,10 @@ async function main(){
        'ISSUE_OWNER_POLICY_STATE_MISMATCH')
      const proof=Object.freeze({actorId:validated.actorId,sourceIssue:validated.source_issue,
        issueCreatedAt:validated.issueCreatedAt,stateSha:head,expectedStateSha:validated.expectedStateSha,
-       expectedVersion:validated.expected_version,note:validated.command.note,...(validated.historical446===true?{historical446:true}:{}),...(validated.historical271===true?{historical271:true}:{}),...(validated.receiptAccept===true?{receiptAccept:true}:{})})
+       expectedVersion:validated.expected_version,note:validated.command.note,...(validated.historical529===true?{historical529:true}:{}),...(validated.historical446===true?{historical446:true}:{}),...(validated.historical271===true?{historical271:true}:{}),...(validated.receiptAccept===true?{receiptAccept:true}:{})})
      const receiptRuntime=validated.receiptAccept===true?await import('./review-receipt-runtime.mjs'):undefined
      const historical271Runtime=validated.historical271===true?await import('./review-historical-271.mjs'):undefined
-     loadReview=validated.historical446===true||validated.receiptAccept===true||validated.historical271===true
+     loadReview=validated.historical529===true||validated.historical446===true||validated.receiptAccept===true||validated.historical271===true
        ?()=>trustedReviewContext(before,validated.command,env,ghApi,proof,receiptRuntime,historical271Runtime)
        :()=>trustedReviewContext(before,validated.command,env,route=>gh(route),proof)
    }else loadReview=()=>trustedReviewContext(before,validated.command,env,route=>gh(route))
@@ -350,7 +364,16 @@ async function main(){
    validateIssueEvent(env,event,gh('repos/'+REPO+'/issues/'+validated.source_issue))
    // Repeat external evidence verification at the final pre-push boundary.
    // The non-force Git CAS then prevents a stale state snapshot from winning.
-   if(validated.command.type==='accept'){
+   if(validated.command.type==='close'){
+     const fresh=loadReview()
+     check(fresh.reviewerAuthorized===true&&fresh.acceptanceApproved===true&&
+       fresh.integrationReviewVerified===true&&fresh.historical529Verified===true&&
+       fresh.ownerRulesetAttested===true,'ISSUE_CLOSE_EVIDENCE_REVOKED')
+     verifyBranchAndRunner(env)
+     check(git('ls-remote','--exit-code','--refs','origin','refs/heads/main')===env.GITHUB_SHA+'\trefs/heads/main','ISSUE_MAIN_CHANGED_BEFORE_PUSH')
+     check(git('ls-remote','--exit-code','--refs','origin',stateRef)===base,'ISSUE_RACE_BEFORE_PUSH')
+     validateIssueEvent(env,event,gh('repos/'+REPO+'/issues/'+validated.source_issue))
+   }else if(validated.command.type==='accept'){
      const fresh=loadReview()
      check(fresh.reviewerAuthorized===true&&fresh.ciVerified===true&&
        fresh.mergedIntoIntegration===true&&(validated.historical415!==true||fresh.historical415Verified===true)&&

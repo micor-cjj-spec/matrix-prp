@@ -16,6 +16,14 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.dao.DuplicateKeyException;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.reset;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.ActiveProfiles;
@@ -26,6 +34,7 @@ import org.springframework.web.server.ResponseStatusException;
 class FinanceImportDatabaseIT {
     @Autowired FinanceImportService imports;
     @Autowired FinanceAccountMapper accounts;
+    @SpyBean JdbcTemplate jdbc;
 
     private void owner(long id) {
         SecurityContextHolder.getContext().setAuthentication(
@@ -51,6 +60,50 @@ class FinanceImportDatabaseIT {
             }
             excel.write(stream);
             return stream.toByteArray();
+        }
+    }
+
+    @Test void batchingKeepsSourceCollationAndTenantIsolation() throws Exception {
+        // The V21 source-link unique key uses utf8mb4_unicode_ci; Java
+        // String.equalsIgnoreCase is not a sufficient substitute for SQL.
+        long alice = 8023601L, bob = 8023602L;
+        String id = "abc" + UUID.randomUUID().toString().replace("-", "");
+        var lowerUpload = new MockMultipartFile("file", "original.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", sample(id));
+        var upperUpload = new MockMultipartFile("file", "changedcase.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            sample(id.toUpperCase(java.util.Locale.ROOT)));
+        try {
+            owner(alice);
+            var account = new FinanceAccountEntity();
+            account.setUserId(alice); account.setName("review-" + id);
+            account.setType("cash"); account.setCurrency("CNY");
+            account.setOpeningBalance(BigDecimal.valueOf(100));
+            account.setCreatedAt(LocalDateTime.now());
+            account.setUpdatedAt(account.getCreatedAt());
+            account.setDeleted(0); account.setNote("test");
+            accounts.insert(account);
+            var first = imports.preview(lowerUpload, null);
+            assertThat(first.ready()).isEqualTo(1);
+            assertThat(imports.commit(first.id(),
+                new FinanceImportService.CommitRequest(Map.of("零钱", account.getId()))).posted())
+                .isEqualTo(1);
+            // Same external transaction, different case and XLSX bytes;
+            // the database collation should still classify a duplicate.
+            var alreadyLinked = imports.preview(upperUpload, null);
+            assertThat(alreadyLinked.ready()).isZero();
+            assertThat(alreadyLinked.duplicate()).isEqualTo(1);
+            assertThat(alreadyLinked.review()).isEqualTo(2);
+            assertThat(imports.commit(alreadyLinked.id(),
+                new FinanceImportService.CommitRequest(Map.of("零钱", account.getId()))).posted())
+                .isZero();
+            // A separate user is allowed to import their OWN external ID.
+            owner(bob);
+            var independent = imports.preview(upperUpload, null);
+            assertThat(independent.ready()).isEqualTo(1);
+            assertThat(independent.duplicate()).isZero();
+        } finally {
+            SecurityContextHolder.clearContext();
         }
     }
 
@@ -156,6 +209,67 @@ class FinanceImportDatabaseIT {
             assertThat(unchanged.posted()).isZero();
             assertThat(unchanged.ready()).isEqualTo(1);
         } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test void mapsSourceLinkDuplicateKeyToConflictAndRollsBackLedger() throws Exception {
+        long user = 8023514L;
+        String fixtureId = "race" + UUID.randomUUID().toString().replace("-", "");
+        String sourceId = "45" + fixtureId;
+        var upload = new MockMultipartFile("file", "wechat-race.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", sample(fixtureId));
+        try {
+            owner(user);
+            var account = new FinanceAccountEntity();
+            account.setUserId(user);
+            account.setName("race-account-" + fixtureId);
+            account.setType("cash");
+            account.setCurrency("CNY");
+            account.setOpeningBalance(BigDecimal.ZERO);
+            account.setCreatedAt(LocalDateTime.now());
+            account.setUpdatedAt(account.getCreatedAt());
+            account.setDeleted(0);
+            account.setNote("test");
+            accounts.insert(account);
+
+            var preview = imports.preview(upload, null);
+            assertThat(preview.ready()).isEqualTo(1);
+            int ledgerBefore = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM prp_finance_transactions WHERE user_id=?",
+                Integer.class, user);
+            int linksBefore = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM prp_finance_source_links WHERE user_id=? AND platform='WECHAT' AND source_transaction_id=?",
+                Integer.class, user, sourceId);
+
+            // Inject the database's duplicate-key exception at the authoritative
+            // unique-link insert, after the ledger insert has joined this transaction.
+            doThrow(new DuplicateKeyException("UAT duplicate source link"))
+                .when(jdbc).update(startsWith("INSERT INTO prp_finance_source_links"), any(Object[].class));
+            try {
+                assertThatThrownBy(() -> imports.commit(preview.id(),
+                    new FinanceImportService.CommitRequest(Map.of("零钱", account.getId()))))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .satisfies(error -> assertThat(((ResponseStatusException) error).getStatusCode())
+                        .isEqualTo(HttpStatus.CONFLICT));
+            } finally {
+                reset(jdbc);
+            }
+
+            // The real MySQL transaction must roll back the ledger row written
+            // before the injected unique-key collision.
+            assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM prp_finance_transactions WHERE user_id=?",
+                Integer.class, user)).isEqualTo(ledgerBefore);
+            assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM prp_finance_source_links WHERE user_id=? AND platform='WECHAT' AND source_transaction_id=?",
+                Integer.class, user, sourceId)).isEqualTo(linksBefore);
+
+            var unchanged = imports.detail(preview.id());
+            assertThat(unchanged.ready()).isEqualTo(1);
+            assertThat(unchanged.posted()).isZero();
+        } finally {
+            reset(jdbc);
             SecurityContextHolder.clearContext();
         }
     }
