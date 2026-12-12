@@ -233,8 +233,12 @@ watch(() => auth.token, (next, previous) => {
   ++chatAuthGeneration
   controller?.abort()
   ++activeSelectionRequest
-  ++photoSelectionVersion
+  photoReviewCanceled()
   resetKnowledgeReview()
+  actionDialogVisible.value = false
+  activeActionId.value = null
+  previewing.value = false
+  confirming.value = false
   previewVisible.value = false
   preview.value = null
   selectedId.value = null
@@ -270,29 +274,31 @@ const photoInput = ref<HTMLInputElement | null>(null)
 const preparingPhoto = ref(false)
 const photoPrivacyOpen = ref(false)
 const photoSource = ref<File | null>(null)
-let photoSelectionVersion = 0
+const photoSelectionVersion = ref(0)
+let photoReviewOwnerToken: string | null = null
 function photoSelected(event: Event) {
   const inputElement = event.target as HTMLInputElement
   const source = inputElement.files?.[0]
   inputElement.value = ''
-  if (!source) return
-  ++photoSelectionVersion
+  if (!source || !auth.token) return
+  ++photoSelectionVersion.value
+  photoReviewOwnerToken = auth.token
   chatPhoto.value = null
   // The upload-ready ref may only receive the reviewed/re-encoded file.
   photoSource.value = source
   photoPrivacyOpen.value = true
   preparingPhoto.value = true
 }
-function photoPrepared(redacted: File) {
-  if (!photoSource.value) return
+function photoPrepared(redacted: File, reviewId?: number) {
+  if (!photoSource.value || !photoPrivacyOpen.value || reviewId !== photoSelectionVersion.value ||
+      !photoReviewOwnerToken || photoReviewOwnerToken !== auth.token) return
   chatPhoto.value = redacted
-  photoSource.value = null
-  photoPrivacyOpen.value = false
-  preparingPhoto.value = false
+  photoReviewCanceled()
   ElMessage.success('已裁剪/遮挡并去除元数据：' + photoSizeLabel(redacted.size))
 }
 function photoReviewCanceled() {
-  ++photoSelectionVersion
+  ++photoSelectionVersion.value
+  photoReviewOwnerToken = null
   photoSource.value = null
   photoPrivacyOpen.value = false
   preparingPhoto.value = false
@@ -556,9 +562,8 @@ async function select(id: string, automaticRestore = false) {
     selectedScopes.value = []
     preview.value = null
     resetKnowledgeReview()
-    ++photoSelectionVersion
+    photoReviewCanceled()
     chatPhoto.value = null
-    preparingPhoto.value = false
     mentionOpen.value = false
     hasOlder.value = data.length > HISTORY_PAGE_SIZE
     messages.value = data.slice(-HISTORY_PAGE_SIZE)
@@ -607,9 +612,8 @@ function newChat() {
   selectedScopes.value = []
   preview.value = null
   resetKnowledgeReview()
-  ++photoSelectionVersion
+  photoReviewCanceled()
   chatPhoto.value = null
-  preparingPhoto.value = false
   mentionOpen.value = false
   showJumpToBottom.value = false
   streamError.value = ''
@@ -634,32 +638,34 @@ function pickMention(item: ContextOption) {
 async function showPreview() {
   if (!selectedScopes.value.length || sending.value || previewing.value) return
   const ownerToken = auth.token
+  const generation = chatAuthGeneration
   previewing.value = true
   try {
     const review = await previewAiContext([...selectedScopes.value])
     // Do not resurrect a private preview from the prior login.
-    if (ownerToken !== auth.token) return
+    if (generation !== chatAuthGeneration || ownerToken !== auth.token) return
     preview.value = review
     previewVisible.value = true
     mentionOpen.value = false
   } catch {
-    if (ownerToken === auth.token) ElMessage.error('数据预览失败，请检查相关应用是否可用')
-  } finally { previewing.value = false }
+    if (generation === chatAuthGeneration && ownerToken === auth.token) ElMessage.error('数据预览失败，请检查相关应用是否可用')
+  } finally { if (generation === chatAuthGeneration) previewing.value = false }
 }
 async function confirmShare() {
   if (!preview.value || confirming.value) return
   const ownerToken = auth.token
+  const generation = chatAuthGeneration
   confirming.value = true
   try {
     const approved = await confirmAiContext(preview.value.previewId)
     // A one-time context grant must not be carried into a different session.
-    if (ownerToken !== auth.token) return
+    if (generation !== chatAuthGeneration || ownerToken !== auth.token) return
     previewVisible.value = false
     preview.value = null
     await send(approved.contextToken)
   } catch {
-    if (ownerToken === auth.token) ElMessage.error('授权已过期或确认失败，请重新预览')
-  } finally { confirming.value = false }
+    if (generation === chatAuthGeneration && ownerToken === auth.token) ElMessage.error('授权已过期或确认失败，请重新预览')
+  } finally { if (generation === chatAuthGeneration) confirming.value = false }
 }
 function copy(content: string) {
   void navigator.clipboard?.writeText(content).then(() => ElMessage.success('已复制')).catch(() => ElMessage.error('复制失败'))
@@ -850,7 +856,7 @@ async function send(contextToken?: string) {
   }
 }
 onMounted(() => { void refresh(true); void loadSettings() })
-onBeforeUnmount(() => { controller?.abort(); resetKnowledgeReview() })
+onBeforeUnmount(() => { ++chatAuthGeneration; controller?.abort(); resetKnowledgeReview(); photoReviewCanceled() })
 </script>
 
 <template>
@@ -941,7 +947,7 @@ onBeforeUnmount(() => { controller?.abort(); resetKnowledgeReview() })
         <p v-if="streamError" class="chat-error" role="alert">{{ streamError }}</p>
       </div>
 
-      <AiActionDialog v-model="actionDialogVisible" :draft-id="activeActionId"
+      <AiActionDialog v-model="actionDialogVisible" v-if="activeActionId" :draft-id="activeActionId"
         @changed="actionRevision++" />
       <div class="prp-chat-footer">
         <div class="chat-footer-inner">
@@ -966,7 +972,7 @@ onBeforeUnmount(() => { controller?.abort(); resetKnowledgeReview() })
           <div v-if="preparingPhoto" class="chat-photo-preview" role="status">请先在本地检查图片并确认隐私遮挡，不会自动上传原图。</div>
           <div v-if="chatPhoto" class="chat-photo-preview">
             <span>📷 {{ chatPhoto.name }}（{{ photoSizeLabel(chatPhoto.size) }}）</span>
-            <button type="button" aria-label="移除照片" @click="photoSelectionVersion++; chatPhoto = null; preparingPhoto = false">移除</button>
+            <button type="button" aria-label="移除照片" @click="photoReviewCanceled(); chatPhoto = null">移除</button>
             <small role="note">已完成本地图片检查与重新编码。发送时仅向所选 AI 服务商提供处理后的图片，PRP 不保存原图。</small>
           </div>
           <div class="chat-composer">
@@ -995,7 +1001,8 @@ onBeforeUnmount(() => { controller?.abort(); resetKnowledgeReview() })
     <el-dialog v-model="photoPrivacyOpen" title="本地检查餐食图片隐私" append-to-body
       :width="'min(96vw,900px)'" :close-on-click-modal="false" destroy-on-close
       @close="photoReviewCanceled">
-      <MealPhotoPrivacyEditor v-if="photoSource" :source="photoSource"
+      <MealPhotoPrivacyEditor v-if="photoSource" :key="photoSelectionVersion" :source="photoSource"
+         :review-id="photoSelectionVersion"
         @prepared="photoPrepared" @cancel="photoReviewCanceled" />
     </el-dialog>
     <el-drawer v-model="historyOpen" direction="ltr" :size="'min(86vw, 320px)'"

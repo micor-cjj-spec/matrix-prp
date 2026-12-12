@@ -176,7 +176,7 @@ test('both upload entrypoints require explicit local privacy-review confirmation
   }
   assert.match(editor, /paintPrivateMealPhoto\(context, image/)
   assert.match(editor, /prepareMealPhoto\(rendered\)/)
-  assert.match(editor, /emit\('prepared', prepared\.file\)/)
+  assert.match(editor, /emit\('prepared', prepared\.file, reviewId\)/)
 })
 
 test('cropping after redaction retains intersecting masks and discards only outside ones', () => {
