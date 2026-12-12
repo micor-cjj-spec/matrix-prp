@@ -1,12 +1,14 @@
 # GPT 零点击协作：GitHub Issue 自动请求入口
 
-> **已验证状态（2026-11-22）**：协作代码经 [PR #271](https://github.com/micor-cjj-spec/matrix-prp/pull/271) 进入受保护 `main`。所有者已通过 [Issue #324](https://github.com/micor-cjj-spec/matrix-prp/issues/324) / [Actions #44995074733](https://github.com/micor-cjj-spec/matrix-prp/actions/runs/44995074733) 完成 V0→V1 一次性迁移，并真实验证并行领取、冲突拒绝、断点、交接、旧领取失效、所有者基于真实 Git 证据接管与释放（见 [#139](https://github.com/micor-cjj-spec/matrix-prp/issues/139)、[#145](https://github.com/micor-cjj-spec/matrix-prp/issues/145)）。最近核验的受保护状态 SHA 为 `6226ed6a706e20fe57e19a78c4b8119550996c1a`，需求 ACTIVE / Schema V1 / **version 10、9 个 READY、0 个占用、9 条成功写入记录**。App 非强制受保护分支 CAS 写入已有真实成功证据。历史断点修复 [PR #351](https://github.com/micor-cjj-spec/matrix-prp/pull/351) 已合并 `dev` 并通过 CI，但正式 Issue 入口仍运行 `main` 旧版代码；该回归场景尚未在正式入口验证。生产发布仍冻结。每次后续操作需重新读取实时版本。
+> **最终状态（2026-12-12）**：`REQ-20261031-001` 已通过 [正式验收 #132](https://github.com/micor-cjj-spec/matrix-prp/issues/132#issuecomment-7654593545) 关闭。实际 [状态提交](https://github.com/micor-cjj-spec/matrix-prp/commit/0eece21c9198d44b0d97e10d869701b54445eecb) 为 Schema V1、version 50、CLOSED、9/9 DONE、49 条请求账本记录。所有者 [Close 请求 #542](https://github.com/micor-cjj-spec/matrix-prp/issues/542) 经受控 [Coordinator 48992070792](https://github.com/micor-cjj-spec/matrix-prp/actions/runs/48992070792) attempt 1 SUCCESS 完成 CAS；不能将该受控入口误认为普通 Issue ingress 已自动获得 accept/close 权限。此需求不得再领取、登记或迁移；历史示例仅供审计。生产发布仍冻结。
+
+> **历史检查点（2026-11-22，不是当前状态）**：协作代码经 [PR #271](https://github.com/micor-cjj-spec/matrix-prp/pull/271) 进入受保护 `main`。所有者已通过 [Issue #324](https://github.com/micor-cjj-spec/matrix-prp/issues/324) / [Actions #44995074733](https://github.com/micor-cjj-spec/matrix-prp/actions/runs/44995074733) 完成 V0→V1 一次性迁移，并真实验证并行领取、冲突拒绝、断点、交接、旧领取失效、所有者基于真实 Git 证据接管与释放（见 [#139](https://github.com/micor-cjj-spec/matrix-prp/issues/139)、[#145](https://github.com/micor-cjj-spec/matrix-prp/issues/145)）。当时核验的受保护状态 SHA 为 `6226ed6a706e20fe57e19a78c4b8119550996c1a`，需求 ACTIVE / Schema V1 / **version 10、9 个 READY、0 个占用、9 条成功写入记录**。App 非强制受保护分支 CAS 写入已有真实成功证据。历史断点修复 [PR #351](https://github.com/micor-cjj-spec/matrix-prp/pull/351) 已合并 `dev` 并通过 CI，当时正式 Issue 入口仍运行 `main` 旧版代码；这是历史观察，现行验收以 #132 的实际回执为准。生产发布仍冻结。每次后续操作需重新读取实时版本。
 
 关联需求：[Issue #148](https://github.com/micor-cjj-spec/matrix-prp/issues/148)；[源代码 PR #271](https://github.com/micor-cjj-spec/matrix-prp/pull/271)；[迁移提案 PR #144（已执行但未合并）](https://github.com/micor-cjj-spec/matrix-prp/pull/144)；[迁移请求 #324](https://github.com/micor-cjj-spec/matrix-prp/issues/324)；[验收 #139](https://github.com/micor-cjj-spec/matrix-prp/issues/139)。旧 Draft PR #138 是历史候选，不得再合并覆盖信任根。
 
 ## 用户体验与状态源
 
-用户在 ChatGPT 中说“领取 T-001”“保存工作断点”“接管其他 GPT 会话”“执行已审核的 V0→V1 迁移”。在该会话 GitHub 连接可用的前提下，GPT 先读取受保护的 `prp-collab-state`，获取最新任务版本，然后通过 GitHub 连接，以仓库所有者身份创建标题为 `[PRP-COLLAB-REQUEST]` 的 Issue，请求体为严格 JSON。GitHub `issues.opened` 自动触发受保护 `main` 上的工作流。工作流会通过所有者身份、原始事件、实时 Issue 内容、只读源代码、状态版本、单仓库专用 App 和非强制 Git 推送检查，结果写回 Issue（不包含领取凭证）。
+以下为其他已正式建立且仍 ACTIVE 的需求的操作说明；文中的原需求编号、任务编号、版本、UUID 与迁移请求均为历史示例，不得提交至已关闭需求。用户可在 ChatGPT 中提出领取任务、保存断点或接管请求。在该会话 GitHub 连接可用的前提下，GPT 先读取受保护的 `prp-collab-state`，获取最新任务版本，然后通过 GitHub 连接，以仓库所有者身份创建标题为 `[PRP-COLLAB-REQUEST]` 的 Issue，请求体为严格 JSON。GitHub `issues.opened` 自动触发受保护 `main` 上的工作流。工作流会通过所有者身份、原始事件、实时 Issue 内容、只读源代码、状态版本、单仓库专用 App 和非强制 Git 推送检查，结果写回 Issue（不包含领取凭证）。
 
 本方式**不需要每次点击 Run workflow 或 Required reviewers**；但它仍以 GitHub 所有者的请求为授权主体，并不能验证唯一的 ChatGPT 会话 ID。`worker_id` 只是标记。GitHub Issue 和状态分支均公开可读；不得提交敏感聊天内容、密码、PEM、Token、个人数据或把公开的 `claim_id` 当作保密认证因素。
 
@@ -91,9 +93,9 @@
 
 普通任务的路径范围采用白名单：`app/backend/src/main/java/`、`app/backend/src/test/java/`、`app/web/src/`、`app/mobile/src/`，以及非协作治理文档目录（`app/docs/ai-notes/`、`api/`、`bugs/`、`data/`、`decisions/`、`features/`、`product/`、`releases/`、`technical/`、`README.md`）。GitHub Actions 工作流、协作协调器、部署配置、后端资源配置和数据库迁移不属于普通任务范围，必须单独做治理审查。
 
-`REQ-20261031-001` 已完成固定 V0→V1 迁移。以后登记新任务须实时读取 ACTIVE V1 快照、依赖和下一个连续任务 ID，并使用最新 `state.version`；多任务登记必须串行提交，不能复用旧版本。历史 V0 示例只用于追溯。
+`REQ-20261031-001` 已完成迁移并正式 CLOSED，不得再登记任务。对于另行建立且允许登记的需求，须实时读取 ACTIVE V1 快照、依赖和下一个连续任务 ID，并使用最新 `state.version`；多任务登记必须串行提交，不能复用旧版本。历史 V0 示例只用于追溯。
 
-**正式入口已实现并通过真实写入验收：**`main` 上 owner Issue ingress 已完成迁移、claim、checkpoint、handoff、takeover、release 及预期拒绝测试；这不意味着九项开发任务 DONE。`dev` 的旧断点归档修复尚未进入正式 `main` 入口，不得声称释放后重新领取旧断点场景已在线上修复。
+**正式入口已实现并通过真实写入验收：**`main` 上 owner Issue ingress 已完成迁移、claim、checkpoint、handoff、takeover、release 及预期拒绝测试；这类试点本身不等同于正式任务验收；九项任务的最终 DONE 和需求关闭由 #132 的独立状态证据证明。
 
 ## 请求格式：一次性 V0 → V1 迁移
 
@@ -114,7 +116,7 @@
 
 ## 请求格式：创建并登记新任务（V1 之后）
 
-新任务必须先创建独立的 GitHub Task Issue，再由一个 owner-authored `[PRP-COLLAB-REQUEST]` Issue 请求把它登记进受保护状态文件。两步都由 ChatGPT 使用已认证的仓库所有者连接执行；不能把“创建了 Issue”误报为“已登记”。
+以下历史示例只说明 ACTIVE 需求的登记机制，不能针对已关闭的 REQ-20261031-001 执行。其他经授权的 ACTIVE 需求中，新任务必须先创建独立的 GitHub Task Issue，再由一个 owner-authored `[PRP-COLLAB-REQUEST]` Issue 请求把它登记进受保护状态文件。两步都由 ChatGPT 使用已认证的仓库所有者连接执行；不能把“创建了 Issue”误报为“已登记”。
 
 1. 先读取受保护状态，确认 Requirement 为 ACTIVE，且存在经固定 V0→V1 迁移建立的 T-006/#141、T-007/#142、T-008/#143、T-009/#146 四个任务身份；再读取最新 `state.version` 作为并发修订号及下一个连续任务 ID（例如 T-010）。**状态版本号会被领取、进度等操作递增，不能单独当作迁移完成证明。**
 2. 创建 Task Issue，标题必须为 `[TASK][REQ-20261031-001/T-010] Add dashboard filtering`。正文包含目标/验收说明，并且**恰好包含一次**以下机器清单（JSON 字段不能增删）：
@@ -149,6 +151,6 @@
 
 ## 限制与审计
 
-**实际写入和审计已核验：**最初探针 #286 不证明写权限；owner-authored 迁移 #324 / Actions #44995074733 实际完成受保护状态 CAS 写入，后续 #330/#331、#336、#338、#347、#340/#341/#350 也有成功回执与远端状态证据，拒绝测试 #334/#339/#348 没有修改状态。最新快照是 V1 version 10、9 READY、0 claims。新操作仍需独立授权、准确版本和 SHA 核验。
+**实际写入和审计已核验：**最初探针 #286 不证明写权限；owner-authored 迁移 #324 / Actions #44995074733 实际完成受保护状态 CAS 写入，后续 #330/#331、#336、#338、#347、#340/#341/#350 也有成功回执与远端状态证据，拒绝测试 #334/#339/#348 没有修改状态。历史快照曾为 V1 version 10、9 READY、0 claims；最终为 version 50、CLOSED、9 DONE。新操作仍需独立授权、准确版本和 SHA 核验。
 
 非所有者请求、改写过的 Issue、非 `main` 来源、错误版本/凭证、额外 JSON 字段、重复操作碰撞和错误 Git SHA 都应失败关闭。权限不匹配时没有状态提交。不支持未经审查的 `accept`、`close` 或任意 Schema 修改。公开回执不写入认证 Token 或任何私密信息。
