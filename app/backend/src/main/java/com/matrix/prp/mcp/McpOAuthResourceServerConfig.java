@@ -49,8 +49,11 @@ public class McpOAuthResourceServerConfig {
         this.issuer = strictHttps(issuer, "MCP OAuth issuer");
         this.jwks = strictHttps(jwks, "MCP OAuth JWKS");
         this.resource = strictHttps(resource, "MCP OAuth resource");
-        if (!URI.create(this.resource).getPath().endsWith("/api/mcp")) {
-            throw new IllegalStateException("MCP OAuth resource must identify the actual /api/mcp endpoint");
+        // RFC 8707 audience and RFC 9728 resource discovery must identify
+        // the SAME canonical public endpoint protected by the exact Nginx
+        // location. Do not accept prefixes, dot segments or percent aliases.
+        if (!"/api/mcp".equals(URI.create(this.resource).getRawPath())) {
+            throw new IllegalStateException("MCP OAuth resource must identify the exact /api/mcp endpoint");
         }
     }
 
@@ -89,11 +92,8 @@ public class McpOAuthResourceServerConfig {
      */
     static OAuth2TokenValidator<Jwt> jwtValidator(String issuer, String resource) {
         OAuth2TokenValidator<Jwt> issuerAndLifetime = JwtValidators.createDefaultWithIssuer(issuer);
-        // A token for PRP and an unrelated API must not be treated as a
-        // PRP-only bearer merely because the canonical URI is one audience.
-        // Permit only the resource itself and the same issuer's OIDC userinfo
-        // endpoint (a conventional supplemental audience). Never accept an
-        // arbitrary HTTPS audience or Keycloak's internal resource-client ID.
+        // Reject a token issued for MCP *and* any unrelated resource.
+        // The issuer's standard userinfo audience is the only supplemental audience.
         OAuth2TokenValidator<Jwt> audience = jwt -> {
             List<String> values = jwt.getAudience();
             String userInfo = issuer + "/protocol/openid-connect/userinfo";
@@ -116,7 +116,8 @@ public class McpOAuthResourceServerConfig {
     @Bean
     @Order(1)
     SecurityFilterChain mcpOAuthFilterChain(HttpSecurity http, JwtDecoder mcpJwtDecoder, UserStore users,
-                                              McpClientGrantService grants, McpIdentityLinkService links)
+                                              McpClientGrantService grants, McpIdentityLinkService links,
+                                              org.springframework.beans.factory.ObjectProvider<io.modelcontextprotocol.server.McpStatelessSyncServer> mcpServer)
         throws Exception {
         var metadataUri = McpOAuthMetadataController.metadataUrl(resource);
         return http.securityMatcher("/api/mcp")
@@ -154,10 +155,19 @@ public class McpOAuthResourceServerConfig {
                     var authorities = scopes.stream().filter(granted::contains)
                         .map(scope -> new SimpleGrantedAuthority("SCOPE_" + scope))
                         .collect(Collectors.toList());
-                    return new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
-                        account.profile(), token, authorities);
+                    var verifiedAuth = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                        account.profile(), null, authorities);
+                    // ProviderManager erases credentials. Carry only the verified, non-secret client identity.
+                    verifiedAuth.setDetails(new McpScopeGuard.VerifiedClient(clientId, granted));
+                    return verifiedAuth;
                 })))
             .addFilterAfter(new McpVerifiedPrincipalCaptureFilter(), BearerTokenAuthenticationFilter.class)
+            .addFilterAfter(new McpDiscoveryCompatibilityFilter(() -> {
+                var server = mcpServer.getObject();
+                return java.util.Map.<String, Object>of(
+                    "capabilities", server.getServerCapabilities(),
+                    "_meta", java.util.Map.of("io.modelcontextprotocol/serverInfo", server.getServerInfo()));
+            }, metadataUri), org.springframework.security.web.access.intercept.AuthorizationFilter.class)
             .build();
     }
 }

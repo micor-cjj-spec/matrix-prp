@@ -9,14 +9,28 @@ SCOPES = ['prp.tasks.read', 'prp.write.create', 'prp.write.status',
 def run(flow, opener, prp_jwt, password, login_password):
     if os.environ.get('GITHUB_ACTIONS') != 'true' or os.environ.get('MCP_E2E_CRUD') != 'true':
         raise RuntimeError('CRUD runner requires explicit disposable CI opt-in')
+    if (os.environ.get('MCP_E2E_EXACT_CHATGPT') != 'true'
+            or flow.CLIENT != 'https://chatgpt.com/oauth/client.json'
+            or flow.ISSUER != 'https://auth-e2e.localhost/realms/prp-mcp'):
+        raise RuntimeError('CRUD runner requires disposable exact-client authentication')
     base = 'https://prp-e2e.localhost'
     flow.json_response(flow.request(opener, base+'/api/mcp/clients', bearer=prp_jwt,
         data={'clientId':flow.CLIENT,'scopes':SCOPES,'password':password}), 'Synthetic CRUD grant')
     code, verifier = flow.code_pkce(opener, 'e2e-keycloak-owner', login_password,
                                      requested_scopes='openid '+' '.join(SCOPES))
+    from pathlib import Path
+    from ci_static_client_jwt import assertion, ASSERTION_TYPE
+    key = os.environ.get('MCP_E2E_EXACT_CLIENT_KEY', '')
+    runner_temp = os.environ.get('RUNNER_TEMP', '')
+    if not runner_temp or not key or not Path(key).is_file() or not Path(key).resolve().is_relative_to(Path(runner_temp).resolve()):
+        raise RuntimeError('CRUD requires a temporary synthetic client key')
+    token_form = {'grant_type':'authorization_code','client_id':flow.CLIENT,
+        'redirect_uri':flow.CALLBACK,'code':code,'code_verifier':verifier,'resource':flow.RESOURCE,
+        'client_assertion_type':ASSERTION_TYPE,
+        'client_assertion':assertion(Path(key), issuer=flow.CLIENT, subject=flow.CLIENT,
+                                   aud=flow.ISSUER+'/protocol/openid-connect/token')}
     tokens = flow.json_response(flow.request(opener, flow.ISSUER+'/protocol/openid-connect/token',
-        form=True, data={'grant_type':'authorization_code','client_id':flow.CLIENT,
-        'redirect_uri':flow.CALLBACK,'code':code,'code_verifier':verifier,'resource':flow.RESOURCE}),
+        form=True, data=token_form),
         'Synthetic CRUD PKCE exchange')
     token = tokens['access_token']
 

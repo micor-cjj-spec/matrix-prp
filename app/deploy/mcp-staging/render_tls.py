@@ -7,6 +7,7 @@ The generated file must be reviewed for collisions with existing server_name rul
 import argparse
 from pathlib import Path
 from check_env import check, parse_env
+from oauth_proxy_buffers import render_oauth_header_buffers
 
 
 def render(config):
@@ -25,6 +26,9 @@ def render(config):
 server {{
     listen 443 ssl;
     server_name {stage};
+    # The OAuth callback may carry code/state while the SPA loads JS/CSS.
+    # Enforce no Referer before any browser script can scrub the URL.
+    add_header Referrer-Policy "no-referrer" always;
     ssl_certificate /etc/letsencrypt/live/{stage}/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/{stage}/privkey.pem;
     server_tokens off;
@@ -49,6 +53,7 @@ server {{
 server {{
     listen 443 ssl;
     server_name {auth};
+{render_oauth_header_buffers()}
     ssl_certificate /etc/letsencrypt/live/{auth}/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/{auth}/privkey.pem;
     server_tokens off;
