@@ -89,3 +89,25 @@ terminal result after grant expiry or revocation without authorizing a job.
 Tests exercise real OpenSSL CMS with ephemeral independent keys and fixture
 GitHub records, including actual local read-only host info. No network access,
 real credentials, target deployment or privileged production service restart.
+
+## E.3 dedicated host queue controller (review only)
+
+host_controller.py and review-only service/timer dispatch one already admitted
+job at a time, under an independent private root-owned state directory and
+a local lease of at most 24 hours. No directory, lease, or database is
+automatically installed; the dispatcher refuses a missing/untrusted database.
+It refuses to dispatch after lease expiry or while an active/uncertain job
+exists. A crash/timeout is not an authorization to replay. A selected job
+still passes authoritative task-scope claim and prelaunch checks. Controller
+output contains state only; authenticated encrypted result queries remain the
+result path. No network listener, arbitrary root script, credential provisioning,
+real server action, or production restart is included. The review unit/timer
+must remain uninstalled and disabled until reviewed installation and actual
+target acceptance. The fixed entrypoint assumes root-owned pinned code.
+The offline tests run two local read-only uname jobs under one grant and
+check blocked, expired, busy and disabled behavior; mocked lease/installation
+boundaries are not live acceptance.
+
+Current main 58f318e7 does not change any of the 22 existing remote-executor,
+workflow, or production-hold blob entries compared with 5a67eeca. Final
+candidate synchronization and install provenance are still required.
