@@ -973,7 +973,7 @@ onBeforeUnmount(() => { ++chatAuthGeneration; controller?.abort(); resetKnowledg
           <div v-if="chatPhoto" class="chat-photo-preview">
             <span>📷 {{ chatPhoto.name }}（{{ photoSizeLabel(chatPhoto.size) }}）</span>
             <button type="button" aria-label="移除照片" @click="photoReviewCanceled(); chatPhoto = null">移除</button>
-            <small role="note">已完成本地图片检查与重新编码。发送时仅向所选 AI 服务商提供处理后的图片，PRP 不保存原图。</small>
+            <small role="note">已完成本地图片检查与重新编码。发送时仅向所选 AI 服务商提供处理后的图片，PRP 不保存原图。请参考所选 AI 服务商的隐私条款了解其数据处理规则。</small>
           </div>
           <div class="chat-composer">
             <el-input v-model="input" type="textarea" class="chat-input" resize="none" :autosize="{ minRows: 1, maxRows: 5 }"
