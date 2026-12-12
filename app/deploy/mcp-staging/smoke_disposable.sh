@@ -7,21 +7,93 @@ if [[ "${GITHUB_ACTIONS:-}" != "true" || "${RUNNER_TEMP:-}" == "" ]]; then
   echo "This destructive test (removes its OWN disposable volumes) is only for a GitHub Actions temporary runner." >&2
   exit 2
 fi
+mode="${1:-}"
+if [[ $# -gt 1 || ( -n "$mode" && "$mode" != "--review-archive" ) ]]; then
+  echo "Unsupported disposable smoke mode" >&2
+  exit 2
+fi
 project="prp-mcp-stage-ci"
+umask 077
+compose=(docker compose --project-name "$project" --env-file .env -f compose.yaml)
+if [[ "$mode" == "--review-archive" ]]; then
+  # Same GitHub-hosted OCI job, exact checkout and current exported archives.
+  # Never accept caller-supplied paths, image tags, Docker endpoint or stage secrets.
+  [[ "${RUNNER_OS:-}" == Linux && "${GITHUB_REPOSITORY:-}" == micor-cjj-spec/matrix-prp &&
+     "${GITHUB_RUN_ID:-}" =~ ^[1-9][0-9]*$ && "${GITHUB_RUN_ATTEMPT:-}" =~ ^[1-9][0-9]*$ &&
+     -z "${DOCKER_HOST:-}" && -z "${DOCKER_CONTEXT:-}" ]] || exit 2
+  if env | cut -d= -f1 | grep -Eq '^(PRP_STAGE_|COMPOSE_)'; then
+    echo "Inherited Compose/staging settings are forbidden" >&2
+    exit 2
+  fi
+  project="prp-mcp-oci-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+  [[ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$project")" &&
+     -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$project")" &&
+     -z "$(docker network ls -q --filter "label=com.docker.compose.project=$project")" ]] || exit 2
+  [[ ! -e .env && ! -L .env ]] || exit 2
+  ids="$(python3 ../../scripts/review_oci_runtime.py prepare)"
+  read -r expected_api expected_web <<< "$ids"
+  [[ "$expected_api" =~ ^sha256:[0-9a-f]{64}$ && "$expected_web" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 2
+  revision="$(git rev-parse HEAD)"
+  api="prp-mcp-review-api-ci-only:${revision:0:12}"
+  web="prp-mcp-review-web-ci-only:${revision:0:12}"
+  archive="$RUNNER_TEMP/prp-reviewed-oci-images"
+  evidence="$RUNNER_TEMP/prp-reviewed-oci-runtime"
+  # Remove only these exact reviewed tags; never force-delete other images.
+  test "$(docker image inspect -f '{{.Id}}' "$api")" = "$expected_api"
+  test "$(docker image inspect -f '{{.Id}}' "$web")" = "$expected_web"
+  docker image rm "$api" "$web" >/dev/null
+  if docker image inspect "$api" >/dev/null 2>&1 || docker image inspect "$web" >/dev/null 2>&1; then
+    exit 2
+  fi
+  docker load --input "$archive/backend-image.tar.gz" >/dev/null
+  docker load --input "$archive/web-image.tar.gz" >/dev/null
+  test "$(docker image inspect -f '{{.Id}}' "$api")" = "$expected_api"
+  test "$(docker image inspect -f '{{.Id}}' "$web")" = "$expected_web"
+  for image in "$api" "$web"; do
+    test "$(docker image inspect -f '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image")" = "$revision"
+    test "$(docker image inspect -f '{{ index .Config.Labels "prp.release-authorized" }}' "$image")" = false
+  done
+  cat > "$evidence/images.yaml" <<EOF
+services:
+  backend:
+    image: $api
+    pull_policy: never
+  gateway:
+    image: $web
+    pull_policy: never
+EOF
+  compose=(docker compose --project-name "$project" --env-file .env -f compose.yaml -f "$evidence/images.yaml")
+fi
 python3 prepare_env.py --stage-host prp-test.micor.top --auth-host auth-test.micor.top
 python3 check_env.py --env-file .env
-
-compose=(docker compose --project-name "$project" --env-file .env -f compose.yaml)
 cleanup() {
   "${compose[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true
   rm -f .env
 }
 trap cleanup EXIT
 
-# Build actual PRP Java 21 JAR and /prp/ SPA from the selected PR commit.
-BUILDKIT_PROGRESS=plain bash ci_retry_maven_build.sh OCI "${compose[@]}" build backend
-"${compose[@]}" build gateway
-"${compose[@]}" up -d
+if [[ "$mode" == "--review-archive" ]]; then
+  # No backend or gateway build or pull is permitted in this mode.
+  "${compose[@]}" up -d --no-build
+else
+  # Build actual PRP Java 21 JAR and /prp/ SPA from the selected PR commit.
+  BUILDKIT_PROGRESS=plain bash ci_retry_maven_build.sh OCI "${compose[@]}" build backend
+  "${compose[@]}" build gateway
+  "${compose[@]}" up -d
+fi
+
+capture_runtime() {
+  local dest="$1" service container
+  {
+    date +%s
+    for service in backend gateway mysql; do
+      container="$("${compose[@]}" ps -q "$service")"
+      [[ "$container" =~ ^[0-9a-f]{64}$ ]] || return 1
+      printf '%s ' "$service"
+      docker inspect --type container -f '{{.Id}} {{.Image}} {{.State.Running}}' "$container"
+    done
+  } > "$dest"
+}
 
 healthy=0
 for attempt in $(seq 1 75); do
@@ -35,6 +107,10 @@ if [[ "$healthy" != 1 ]]; then
   echo "PRP staging failed health. Only masked, recent staging container status follows." >&2
   "${compose[@]}" ps >&2
   exit 1
+fi
+if [[ "$mode" == "--review-archive" ]]; then
+  capture_runtime "$evidence/before.txt"
+  curl -fsS -H 'Host: prp-test.micor.top' http://127.0.0.1:18081/api/health >/dev/null
 fi
 echo 'Stage health: PASS'
 if ! curl -fsS -H 'Host: prp-test.micor.top' http://127.0.0.1:18081/prp/ >/dev/null; then
@@ -84,3 +160,11 @@ echo 'Stage wrong API prefix: PASS'
 
 echo "PASS: isolated PRP stage backend + Web actually start; approved Flyway version migrated only the fresh test DB."
 echo "PASS: 127.0.0.1:18081 staging routing and wrong Host/path rejection; OAuth remains OFF."
+
+if [[ "$mode" == "--review-archive" ]]; then
+  failed=$("${compose[@]}" exec -T mysql sh -c \
+    'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -N -B matrix_prp_mcp_stage -e "SELECT COUNT(*) FROM flyway_schema_history WHERE success=0;"')
+  [[ "$failed" == 0 ]] || exit 1
+  capture_runtime "$evidence/after.txt"
+  python3 ../../scripts/review_oci_runtime.py finish --schema "$schema" --failed "$failed"
+fi

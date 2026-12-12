@@ -104,3 +104,18 @@ and requires the S6 observation to follow the after observation. CI inventory
 run mismatch also invalidates the build correlation claim. The joined
 sanitized observations are included in the S6 binding; all remain assertions,
 not runtime authenticity or release authority.
+
+## Exact exported OCI runtime review
+
+The existing disposable OCI workflow re-reads the actual exported archives and
+their original descriptors, confirms exact checkout/tree/run/attempt and inner
+archive hashes, removes only the two reviewed tags, then loads those exact
+archives. The existing disposable smoke script supports a fixed CI-only archive
+mode using the same Compose/health/Flyway/route checks, with backend/gateway
+pull disabled and Compose --no-build. Fresh synthetic MySQL and unique
+run-attempt project remain isolated. Before/after sanitized container IDs and
+config digests must be stable; backend/gateway must match the reviewed config
+digests. The separate runtime receipt names the archive/manifest/config hashes,
+checkout/tree and run/attempt. It establishes CI-only runtime consistency, not
+registry authenticity, actual shared Staging or production authorization.
+No deployment package witness, external credential or new workflow is created.
