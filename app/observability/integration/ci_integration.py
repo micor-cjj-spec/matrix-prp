@@ -54,6 +54,60 @@ def inspect(name):
     return json.loads(cmd("docker","inspect",name))[0]
 
 
+def verify_consolidated_scope(p2_expected):
+    """Keep the original P2 scope and validate the entire immutable #545 source snapshot."""
+    snapshot = "854ee40392e9dc93424e4925f5e95955738d43c2"
+    base = "4397169413cd1c43844c7ac21fddc3016e5dfcba"
+    manifest_path = "app/observability/consolidation/source-preservation.json"
+    adapter_path = "app/observability/integration/ci_integration.py"
+    hold_path = "app/deploy/publication-hold.json"
+    hold_blob = "a6b2d96412701189378ecc727b59cad837d7ad2a"
+    pinned = json.loads(cmd("git", "show", snapshot + ":" + manifest_path))
+    current = json.loads((ROOT / manifest_path).read_text())
+    check(current == pinned and pinned["base_dev"] == base
+          and pinned["production_hold_blob"] == hold_blob, "consolidation-pinned-manifest")
+    check([group["pr"] for group in pinned["sources"]]
+          == [451,476,485,488,493,494,515,424,443], "consolidation-nine-sources")
+    source_entries = {}
+    for group in pinned["sources"]:
+        for f in group["files"]:
+            check(f["path"] not in source_entries, "consolidation-unique-" + f["path"])
+            source_entries[f["path"]] = (f["mode"], f["blob"])
+    p2_group = next(group for group in pinned["sources"] if group["pr"] == 476)
+    check({f["path"] for f in p2_group["files"]} == p2_expected,
+          "consolidation-exact-original-p2-scope")
+    check(len(source_entries) == 118, "consolidation-118-source-paths")
+    expected = set(source_entries) | {manifest_path}
+    def changed(a, b):
+        return set(cmd("git", "diff", "--name-only", a, b).splitlines())
+    def tree(ref):
+        entries = {}
+        for line in cmd("git", "ls-tree", "-r", ref).splitlines():
+            meta, name = line.split("\t", 1)
+            mode, kind, blob = meta.split(" ")
+            if kind == "blob":
+                entries[name] = (mode, blob)
+        return entries
+    preserved_tree, actual_tree = tree(snapshot), tree("HEAD")
+    check(changed(base, snapshot) == expected, "consolidation-preservation-scope")
+    check(changed(base, "HEAD") == expected, "consolidation-current-full-scope")
+    # Only this CI scope adapter may differ from the byte-preserved snapshot.
+    # All metrics, runtime, security, alerts and other tests must remain exact.
+    check(changed(snapshot, "HEAD") == {adapter_path}, "consolidation-only-scope-adapter")
+    check(all(preserved_tree.get(p) == entry for p, entry in source_entries.items()),
+          "consolidation-all-original-118-blobs")
+    check(all(actual_tree.get(p) == entry for p, entry in source_entries.items()
+              if p != adapter_path), "consolidation-current-117-unmodified-blobs")
+    check(actual_tree.get(adapter_path, (None, None))[0] == source_entries[adapter_path][0],
+          "consolidation-adapter-mode")
+    check(actual_tree.get(manifest_path) == preserved_tree.get(manifest_path),
+          "consolidation-manifest-blob")
+    check(actual_tree.get(hold_path) == preserved_tree.get(hold_path) == ("100644", hold_blob),
+          "consolidation-hold-unchanged")
+    check(cmd("git", "diff", "--name-only", "HEAD") == "", "consolidation-clean-tracked-tree")
+    print("OBS_CONSOLIDATION_SOURCE_SCOPE=PASS", flush=True)
+
+
 def verify_sources():
     manifest=json.loads((HERE/"source-manifest.json").read_text())
     paths={}
@@ -68,8 +122,11 @@ def verify_sources():
     check(len(paths)==36,"exact-36-source-blobs")
     expected=set(paths)|set(manifest["integration_paths"])
     check(len(expected)==42,"42-authorized-paths")
-    check(set(cmd("git","diff","--name-only",manifest["base"],"HEAD").splitlines())==expected,
-          "exact-diff-scope")
+    if (OBS/"consolidation"/"source-preservation.json").is_file():
+        verify_consolidated_scope(expected)
+    else:
+        check(set(cmd("git","diff","--name-only",manifest["base"],"HEAD").splitlines())==expected,
+              "exact-diff-scope")
     config=json.loads((HERE/"prometheus.yml").read_text())
     check(len(config["scrape_configs"])==len(JOBS) and
           {x["job_name"] for x in config["scrape_configs"]}==JOBS,"unique-jobs")
