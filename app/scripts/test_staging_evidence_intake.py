@@ -278,7 +278,11 @@ class IntakeTests(unittest.TestCase):
             with self.subTest(api_passed=api_passed, checks_executed=checks_executed):
                 p, e = fixture()
                 e["operator"].update(api_passed=api_passed, checks_executed=checks_executed)
-                self.check(p, e, "READ_SMOKE_NOT_PASS")
+                if api_passed > 9:
+                    with self.assertRaisesRegex(ValueError, "Invalid intake: operator claim"):
+                        self.check(p, e)
+                else:
+                    self.check(p, e, "READ_SMOKE_NOT_PASS")
 
     def test_same_comment_cannot_assert_cutover_and_smoke(self):
         p, e = fixture()
