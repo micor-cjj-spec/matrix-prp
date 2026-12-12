@@ -1,0 +1,27 @@
+name: PRP observability upstream P4 compatibility
+on:
+  pull_request:
+    branches:
+      - 'feat/observability-v1-consolidated-20261212'
+    paths:
+      - 'app/scripts/observability-upstream-p4.sh'
+      - '.github/workflows/prp-observability-upstream-p4.yml'
+permissions:
+  contents: read
+jobs:
+  signed-native-and-owner:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13.5'
+          architecture: x64
+          check-latest: false
+      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532
+      - name: Reuse signed release verification and exact historical P4 native, Owner and nonroot regressions
+        run: bash app/scripts/observability-upstream-p4.sh
