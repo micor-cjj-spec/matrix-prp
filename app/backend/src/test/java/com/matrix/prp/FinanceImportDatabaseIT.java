@@ -22,6 +22,13 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.http.HttpStatus;
+import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.dao.DuplicateKeyException;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.reset;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.ActiveProfiles;
@@ -32,8 +39,8 @@ import org.springframework.web.server.ResponseStatusException;
 class FinanceImportDatabaseIT {
     @Autowired FinanceImportService imports;
     @Autowired FinanceAccountMapper accounts;
+    @SpyBean JdbcTemplate jdbc;
     @Autowired FinanceImportStagingRepository staging;
-    @Autowired JdbcTemplate jdbc;
     @Autowired PlatformTransactionManager transactionManager;
 
     private void owner(long id) {
@@ -227,4 +234,138 @@ class FinanceImportDatabaseIT {
             .isInstanceOf(ResponseStatusException.class);
         SecurityContextHolder.clearContext();
     }
+    @Test void keepsUnmappedExpensesPendingUntilMapped() throws Exception {
+        long user = 8023511L;
+        String fixtureId = UUID.randomUUID().toString().replace("-", "");
+        var upload = new MockMultipartFile("file", "wechat.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", sample(fixtureId));
+        try {
+            owner(user);
+            var preview = imports.preview(upload, null);
+            assertThat(preview.ready()).isEqualTo(1);
+            var unmapped = imports.commit(preview.id(), new FinanceImportService.CommitRequest(Map.of()));
+            assertThat(unmapped.status()).isEqualTo("PARTIAL");
+            assertThat(unmapped.ready()).isEqualTo(1);
+            assertThat(unmapped.posted()).isZero();
+            assertThat(unmapped.review()).isEqualTo(2);
+
+            var account = new FinanceAccountEntity();
+            account.setUserId(user);
+            account.setName("explicit-account-" + fixtureId);
+            account.setType("cash");
+            account.setCurrency("CNY");
+            account.setOpeningBalance(BigDecimal.ZERO);
+            account.setCreatedAt(LocalDateTime.now());
+            account.setUpdatedAt(account.getCreatedAt());
+            account.setDeleted(0);
+            account.setNote("test");
+            accounts.insert(account);
+
+            var mapping = new FinanceImportService.CommitRequest(Map.of("零钱", account.getId()));
+            var posted = imports.commit(preview.id(), mapping);
+            assertThat(posted.status()).isEqualTo("DONE");
+            assertThat(posted.ready()).isZero();
+            assertThat(posted.posted()).isEqualTo(1);
+            assertThat(posted.review()).isEqualTo(2);
+            // A second click must not create another finance ledger entry.
+            assertThat(imports.commit(preview.id(), mapping).posted()).isEqualTo(1);
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test void refusesMappingToAnotherUsersFinanceAccountWithoutPosting() throws Exception {
+        long user = 8023512L, otherUser = 8023513L;
+        String fixtureId = UUID.randomUUID().toString().replace("-", "");
+        var upload = new MockMultipartFile("file", "wechat.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", sample(fixtureId));
+        try {
+            owner(otherUser);
+            var foreignAccount = new FinanceAccountEntity();
+            foreignAccount.setUserId(otherUser);
+            foreignAccount.setName("other-tenant-" + fixtureId);
+            foreignAccount.setType("cash");
+            foreignAccount.setCurrency("CNY");
+            foreignAccount.setOpeningBalance(BigDecimal.ZERO);
+            foreignAccount.setCreatedAt(LocalDateTime.now());
+            foreignAccount.setUpdatedAt(foreignAccount.getCreatedAt());
+            foreignAccount.setDeleted(0);
+            foreignAccount.setNote("test");
+            accounts.insert(foreignAccount);
+
+            owner(user);
+            var preview = imports.preview(upload, null);
+            var mapping = new FinanceImportService.CommitRequest(Map.of("零钱", foreignAccount.getId()));
+            assertThatThrownBy(() -> imports.commit(preview.id(), mapping))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("owned CNY account");
+            var unchanged = imports.detail(preview.id());
+            assertThat(unchanged.posted()).isZero();
+            assertThat(unchanged.ready()).isEqualTo(1);
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test void mapsSourceLinkDuplicateKeyToConflictAndRollsBackLedger() throws Exception {
+        long user = 8023514L;
+        String fixtureId = "race" + UUID.randomUUID().toString().replace("-", "");
+        String sourceId = "45" + fixtureId;
+        var upload = new MockMultipartFile("file", "wechat-race.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", sample(fixtureId));
+        try {
+            owner(user);
+            var account = new FinanceAccountEntity();
+            account.setUserId(user);
+            account.setName("race-account-" + fixtureId);
+            account.setType("cash");
+            account.setCurrency("CNY");
+            account.setOpeningBalance(BigDecimal.ZERO);
+            account.setCreatedAt(LocalDateTime.now());
+            account.setUpdatedAt(account.getCreatedAt());
+            account.setDeleted(0);
+            account.setNote("test");
+            accounts.insert(account);
+
+            var preview = imports.preview(upload, null);
+            assertThat(preview.ready()).isEqualTo(1);
+            int ledgerBefore = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM prp_finance_transactions WHERE user_id=?",
+                Integer.class, user);
+            int linksBefore = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM prp_finance_source_links WHERE user_id=? AND platform='WECHAT' AND source_transaction_id=?",
+                Integer.class, user, sourceId);
+
+            // Inject the database's duplicate-key exception at the authoritative
+            // unique-link insert, after the ledger insert has joined this transaction.
+            doThrow(new DuplicateKeyException("UAT duplicate source link"))
+                .when(jdbc).update(startsWith("INSERT INTO prp_finance_source_links"), any(Object[].class));
+            try {
+                assertThatThrownBy(() -> imports.commit(preview.id(),
+                    new FinanceImportService.CommitRequest(Map.of("零钱", account.getId()))))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .satisfies(error -> assertThat(((ResponseStatusException) error).getStatusCode())
+                        .isEqualTo(HttpStatus.CONFLICT));
+            } finally {
+                reset(jdbc);
+            }
+
+            // The real MySQL transaction must roll back the ledger row written
+            // before the injected unique-key collision.
+            assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM prp_finance_transactions WHERE user_id=?",
+                Integer.class, user)).isEqualTo(ledgerBefore);
+            assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM prp_finance_source_links WHERE user_id=? AND platform='WECHAT' AND source_transaction_id=?",
+                Integer.class, user, sourceId)).isEqualTo(linksBefore);
+
+            var unchanged = imports.detail(preview.id());
+            assertThat(unchanged.ready()).isEqualTo(1);
+            assertThat(unchanged.posted()).isZero();
+        } finally {
+            reset(jdbc);
+            SecurityContextHolder.clearContext();
+        }
+    }
+
 }
