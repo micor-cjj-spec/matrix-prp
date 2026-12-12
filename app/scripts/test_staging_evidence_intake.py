@@ -289,3 +289,69 @@ class IntakeTests(unittest.TestCase):
         e["operator"]["smoke_comment_id"] = e["operator"]["cutover_comment_id"]
         with self.assertRaises(ValueError):
             self.check(p, e)
+
+    def p36_fixture(self):
+        from staging_release_evidence_review import REQUIRED_FINDINGS
+        p, e = fixture()
+        c, o = p["candidate"], e["operator"]
+        context = {"requestCommentId": 7, "runId": "1234", "runAttempt": 1, "workflowSha": H}
+        projection = {"schemaVersion": 1, "source": "offline_unverified_staging_review", "state": "BLOCKED",
+                      "candidate": {"commit": c["commit"], "artifactDigest": c["archive_digest"], "schema": c["schema"]},
+                      "bindingDigest": dg("8"), "readSmoke": "API_SMOKE_PASS",
+                      "apiPassed": 9, "checksExecuted": 11, "identityCorrelation": "CLAIMED_MATCH_ONLY",
+                      "findings": sorted(REQUIRED_FINDINGS), "deploymentAuthorized": False,
+                      "productionAuthorized": False, "releaseEligible": False, "liveVerified": False}
+        claim = {"schema_version": 1, "source": "offline_p36_read_smoke_claim", "candidate": dict(c),
+                 "projection": projection, "run": dict(context), "result_comment_id": o["smoke_comment_id"],
+                 "started_at": NOW-120, "finished_at": o["smoke_at"], "observed_at": NOW-5,
+                 "identity": {"existing_account_reused": True, "account_created": False, "ordinary_non_admin": True,
+                              "credential_permissions_checked": True, "mcp_grant_rows": 0, "login_method": "password_login"}}
+        return p, e, context, claim
+
+    def test_p36_claim_bound_to_inner_archive_and_exact_run_and_operator(self):
+        p, e, context, claim = self.p36_fixture()
+        r = assess_intake(p, e, NOW, p36_context=context, p36_claim=claim)
+        self.assertTrue(r["candidate_match_claimed"])
+        self.assertFalse(r["p36_read_smoke_review"]["run_binding_verified"])
+        self.assertFalse(r["live_verified"])
+        self.assertNotEqual(r["binding_digest"], assess_intake(p, e, NOW)["binding_digest"])
+        claim["projection"]["candidate"]["artifactDigest"] = e["artifact_metadata"]["zip_digest"]
+        r = assess_intake(p, e, NOW, p36_context=context, p36_claim=claim)
+        self.assertIn("P36_SMOKE_CANDIDATE_MISMATCH", r["findings"])
+        self.assertFalse(r["candidate_match_claimed"])
+
+    def test_p36_optional_findings_preserved_not_silently_dropped(self):
+        p, e, context, claim = self.p36_fixture()
+        claim["projection"]["findings"].append("STAGE_IDENTITY_MISSING")
+        claim["projection"]["identityCorrelation"] = "INCOMPLETE"
+        r = assess_intake(p, e, NOW, p36_context=context, p36_claim=claim)
+        self.assertIn("P36_SMOKE_IDENTITY_CORRELATION_INCOMPLETE", r["findings"])
+        self.assertIn("STAGE_IDENTITY_MISSING", r["p36_read_smoke_review"]["projection_findings"])
+
+    def test_p36_context_time_identity_and_comment_mismatch(self):
+        for mutate, finding in (
+            (lambda c: c["run"].update(runId="999"), "P36_SMOKE_RUN_CONTEXT_MISMATCH"),
+            (lambda c: c.update(result_comment_id=999), "P36_SMOKE_OPERATOR_CONTEXT_MISMATCH"),
+            (lambda c: c.update(started_at=NOW-200), "P36_SMOKE_BEFORE_CUTOVER"),
+            (lambda c: c.update(observed_at=NOW+1), "P36_SMOKE_STALE_OR_INVALID_CHRONOLOGY"),
+            (lambda c: c["identity"].update(account_created=True), "P36_SMOKE_IDENTITY_ASSERTION_INCOMPLETE"),
+        ):
+            p, e, context, claim = self.p36_fixture()
+            mutate(claim)
+            r = assess_intake(p, e, NOW, p36_context=context, p36_claim=claim)
+            self.assertIn(finding, r["findings"])
+            self.assertFalse(r["candidate_match_claimed"])
+
+    def test_p36_invalid_authority_and_inconsistent_findings_rejected(self):
+        for mutate in (
+            lambda c: c["projection"].update(productionAuthorized=True),
+            lambda c: c["projection"]["findings"].append("STAGE_IDENTITY_MISSING"),
+            lambda c: c.update(result_comment_id=c["run"]["requestCommentId"]),
+        ):
+            p, e, context, claim = self.p36_fixture()
+            mutate(claim)
+            with self.assertRaises(ValueError):
+                assess_intake(p, e, NOW, p36_context=context, p36_claim=claim)
+        p, e, context, claim = self.p36_fixture()
+        with self.assertRaises(ValueError):
+            assess_intake(p, e, NOW, p36_context=context)

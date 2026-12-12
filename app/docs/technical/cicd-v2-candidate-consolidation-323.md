@@ -76,3 +76,19 @@ even when OCI-layout bytes match. This artifact is CI-only, contains no live
 runtime observations, and is not a release approval or a deployment input.
 No registry push, new workflow, shared staging modification or production hold
 change. Existing archive names and REVIEW-MANIFEST contract remain unchanged.
+
+## #448 adapter reconciliation
+
+Reuse the existing JS P3.6 projector and smoke-case validator rather than the
+competing historical adapter. Its new advisory intake output binds the inner
+archive digest (never the GitHub ZIP), candidate tree and schema, expected run,
+request vs result comments, observation window, and ordinary-account identity
+claims; retain all original projection findings. P3.7.1 accepts this optional
+pair of separately reviewed run context and normalized claim. Inconsistency
+with the operator record, stale time, missing stage identity, wrong artifact
+or incomplete ordinary identity cannot be reported as a matching claim.
+The existing Python projection validation is shared. Full input is bound into
+a new domain-separated digest when this optional review is used. Legacy v1
+intake remains advisory and readable. No caller-supplied hash or identity
+claim becomes authenticated; no source signature or live gate is granted.
+Historical #448 code remains on its original branch; no branch deletion.

@@ -118,7 +118,71 @@ def validate_run(run, workflow, expected_names, now, findings, prefix):
         findings.append(prefix + "_STALE_OR_INVALID_CHRONOLOGY")
 
 
-def assess_intake(policy, evidence, now):
+
+def assess_p36_read_smoke(candidate, operator, context, claim, now):
+    """Consume the existing JS producer's advisory adapter; never authenticate it."""
+    from staging_release_evidence_review import validate_projection
+    exact(context, {"requestCommentId", "runId", "runAttempt", "workflowSha"}, "P36 reviewed run")
+    require(pos(context["requestCommentId"]) and type(context["runId"]) is str and
+            re.fullmatch(r"[1-9][0-9]{0,19}", context["runId"]) is not None and
+            type(context["runAttempt"]) is int and context["runAttempt"] == 1 and
+            sha(context["workflowSha"]), "P36 reviewed run")
+    exact(claim, {"schema_version", "source", "candidate", "projection", "run",
+                  "result_comment_id", "started_at", "finished_at", "observed_at", "identity"},
+          "P36 claim")
+    require(type(claim["schema_version"]) is int and claim["schema_version"] == 1 and
+            claim["source"] == "offline_p36_read_smoke_claim" and
+            ids(claim, ("result_comment_id", "started_at", "finished_at", "observed_at")),
+            "P36 claim")
+    exact(claim["candidate"], {"commit", "tree", "archive_digest", "schema"}, "P36 candidate")
+    validate_binding(claim["candidate"])
+    exact(claim["run"], set(context), "P36 run")
+    require(pos(claim["run"]["requestCommentId"]) and type(claim["run"]["runAttempt"]) is int and
+            type(claim["run"]["runId"]) is str and sha(claim["run"]["workflowSha"]),
+            "P36 run")
+    require(claim["result_comment_id"] != claim["run"]["requestCommentId"], "P36 comment roles")
+    p = validate_projection(claim["projection"])
+    identity = claim["identity"]
+    exact(identity, {"existing_account_reused", "account_created", "ordinary_non_admin",
+                     "credential_permissions_checked", "mcp_grant_rows", "login_method"}, "P36 identity")
+    require(all(type(identity[k]) is bool for k in ("existing_account_reused", "account_created",
+                "ordinary_non_admin", "credential_permissions_checked")) and
+            type(identity["mcp_grant_rows"]) is int and 0 <= identity["mcp_grant_rows"] <= MAX_INT and
+            enum(identity["login_method"], ("password_login", "oauth_pkce")), "P36 identity")
+    findings = []
+    if claim["run"] != context:
+        findings.append("P36_SMOKE_RUN_CONTEXT_MISMATCH")
+    if binding(claim["candidate"]) != binding(candidate) or p["candidate"] != {
+            "commit": candidate["commit"], "artifactDigest": candidate["archive_digest"],
+            "schema": candidate["schema"]}:
+        findings.append("P36_SMOKE_CANDIDATE_MISMATCH")
+    if not claim["started_at"] <= claim["finished_at"] <= claim["observed_at"] <= now or not (
+            fresh(claim["finished_at"], now) and fresh(claim["observed_at"], now)):
+        findings.append("P36_SMOKE_STALE_OR_INVALID_CHRONOLOGY")
+    if p["identityCorrelation"] != "CLAIMED_MATCH_ONLY":
+        findings.append("P36_SMOKE_IDENTITY_CORRELATION_INCOMPLETE")
+    if (p["readSmoke"], p["apiPassed"], p["checksExecuted"]) != ("API_SMOKE_PASS", 9, 11):
+        findings.append("P36_SMOKE_NOT_PASS")
+    if (not identity["existing_account_reused"] or identity["account_created"] or
+            not identity["ordinary_non_admin"] or not identity["credential_permissions_checked"] or
+            identity["mcp_grant_rows"] != 0):
+        findings.append("P36_SMOKE_IDENTITY_ASSERTION_INCOMPLETE")
+    if operator is None or (claim["result_comment_id"], claim["finished_at"], p["readSmoke"],
+            p["apiPassed"], p["checksExecuted"], identity["ordinary_non_admin"],
+            identity["existing_account_reused"], identity["mcp_grant_rows"]) != (
+            operator["smoke_comment_id"], operator["smoke_at"], operator["read_smoke_status"],
+            operator["api_passed"], operator["checks_executed"], operator["ordinary_nonadmin"],
+            operator["account_reused"], operator["mcp_grant_rows"]):
+        findings.append("P36_SMOKE_OPERATOR_CONTEXT_MISMATCH")
+    if operator is not None and claim["started_at"] < operator["cutover_at"]:
+        findings.append("P36_SMOKE_BEFORE_CUTOVER")
+    return {"source": "offline_unverified_p36_claim", "candidate_match_claimed": not findings,
+            "binding_digest_claimed": p["bindingDigest"], "identity_correlation_claimed": p["identityCorrelation"],
+            "projection_findings": sorted(p["findings"]), "findings": sorted(set(findings)),
+            "source_authenticated": False, "run_binding_verified": False, "live_verified": False}
+
+
+def assess_intake(policy, evidence, now, *, p36_context=None, p36_claim=None):
     """Return a deterministic advisory projection; never satisfy CurrentReview or release gates."""
     require(pos(now), "clock")
     exact(policy, {"repository", "environment", "candidate", "ci_context", "expected_ci_jobs",
@@ -271,10 +335,23 @@ def assess_intake(policy, evidence, now):
             findings.extend("P36:" + f for f in build["findings"] if f != "INDEPENDENT_PROVENANCE_NOT_ESTABLISHED")
         else:
             findings.append("P36_ADAPTER_UNSUPPORTED_STATUS")
+    # Optional historical #448 adapter: legacy inputs remain readable, but
+    # supplied projection claims cannot be dropped or promoted.
+    p36 = None
+    binding_hash = canonical_digest(policy, evidence)
+    if p36_context is not None or p36_claim is not None:
+        require(p36_context is not None and p36_claim is not None, "P36 claim/context pair")
+        p36 = assess_p36_read_smoke(c, o, p36_context, p36_claim, now)
+        findings.extend(p36["findings"])
+        raw = json.dumps({"domain": "PRP_P371_INTAKE_WITH_P36_V1",
+                          "legacy_binding_digest": binding_hash,
+                          "p36_context": p36_context, "p36_claim": p36_claim},
+                         sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        binding_hash = "sha256:" + hashlib.sha256(raw.encode("ascii")).hexdigest()
     return {"schema_version": 1, "source": "offline_unverified_intake", "state": "BLOCKED",
-            "candidate_match_claimed": not findings, "binding_digest": canonical_digest(policy, evidence),
+            "candidate_match_claimed": not findings, "binding_digest": binding_hash,
             "findings": sorted(set(findings)) + MANDATORY,
-            "p36_build_review": build, "source_authenticated": False,
+            "p36_build_review": build, "p36_read_smoke_review": p36, "source_authenticated": False,
             "artifact_bytes_verified": False, "runtime_verified": False,
             "business_uat_verified": False, "approval_authorized": False,
             "release_eligible": False, "deployment_authorized": False,

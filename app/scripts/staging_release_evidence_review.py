@@ -24,12 +24,8 @@ SMOKE_STATES = {"API_SMOKE_PASS", "API_SMOKE_INCOMPLETE", "BLOCKED_RUNNER",
                 "BLOCKED_TEST_IDENTITY_NOT_CONFIRMED"}
 
 
-def build_review(bundle, projection, *, build_snapshot=None, expected_jobs=None, now=None,
-                 runtime_snapshot=None, runtime_now=None, database_snapshot=None, database_now=None,
-                 oci_snapshot=None, oci_now=None,
-                 s6_observation=None, s6_now=None):
-    """Combine existing inventory and untrusted projection without promoting any gate."""
-    report = inventory(bundle)
+def validate_projection(projection):
+    """Validate the shared untrusted P3.6 projection contract."""
     exact(projection, FIELDS, "offline staging projection")
     p = projection
     if (type(p["schemaVersion"]) is not int or p["schemaVersion"] != 1 or
@@ -58,6 +54,18 @@ def build_review(bundle, projection, *, build_snapshot=None, expected_jobs=None,
             p["identityCorrelation"] != ("INCOMPLETE" if set(findings) & OPTIONAL_FINDINGS
                                          else "CLAIMED_MATCH_ONLY")):
         raise ValueError("Inconsistent offline projection")
+    return p
+
+
+def build_review(bundle, projection, *, build_snapshot=None, expected_jobs=None, now=None,
+                 runtime_snapshot=None, runtime_now=None, database_snapshot=None, database_now=None,
+                 oci_snapshot=None, oci_now=None,
+                 s6_observation=None, s6_now=None):
+    """Combine existing inventory and untrusted projection without promoting any gate."""
+    report = inventory(bundle)
+    p = validate_projection(projection)
+    c, findings = p["candidate"], p["findings"]
+    smoke, passed, checks = p["readSmoke"], p["apiPassed"], p["checksExecuted"]
     candidate = report["candidate"]
     matched = (candidate["commit"] == c["commit"] and
                candidate["artifact_digest"] == c["artifactDigest"] and
