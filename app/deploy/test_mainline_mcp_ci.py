@@ -36,42 +36,9 @@ class MainlineMcpCITests(unittest.TestCase):
     def test_oci_artifact_read_permission_is_narrow_and_review_only(self):
         ci = (ROOT/'.github/workflows/ci.yml').read_text()
         workflow = (ROOT/'.github/workflows/mcp-reviewed-oci-images.yml').read_text()
-        self.assertEqual(len(re.findall(r'(?m)^\\s+actions: read
-        config = (ROOT/'app/backend/src/main/resources/application.yml').read_text()
-        for setting in ('MATRIX_PRP_MCP_ENABLED', 'MATRIX_PRP_MCP_OAUTH_ENABLED',
-                        'MATRIX_PRP_MCP_WRITE_ENABLED'):
-            self.assertIn('${' + setting + ':false}', config)
-        workflow = (ROOT/'.github/workflows/deploy-prp.yml').read_text()
-        self.assertIn("needs.release_control.outputs.publish_allowed == 'true'", workflow)
-        self.assertIn('environment:\n      name: production', workflow)
-
-
-if __name__ == '__main__': unittest.main()
-, ci)), 1)
-        self.assertRegex(workflow, r'(?m)^permissions:\\n  contents: read\\n  actions: read\\n
-        config = (ROOT/'app/backend/src/main/resources/application.yml').read_text()
-        for setting in ('MATRIX_PRP_MCP_ENABLED', 'MATRIX_PRP_MCP_OAUTH_ENABLED',
-                        'MATRIX_PRP_MCP_WRITE_ENABLED'):
-            self.assertIn('${' + setting + ':false}', config)
-        workflow = (ROOT/'.github/workflows/deploy-prp.yml').read_text()
-        self.assertIn("needs.release_control.outputs.publish_allowed == 'true'", workflow)
-        self.assertIn('environment:\n      name: production', workflow)
-
-
-if __name__ == '__main__': unittest.main()
-)
-        self.assertNotRegex(workflow, r'(?m)^\\s*(?:actions|contents|packages|id-token): write
-        config = (ROOT/'app/backend/src/main/resources/application.yml').read_text()
-        for setting in ('MATRIX_PRP_MCP_ENABLED', 'MATRIX_PRP_MCP_OAUTH_ENABLED',
-                        'MATRIX_PRP_MCP_WRITE_ENABLED'):
-            self.assertIn('${' + setting + ':false}', config)
-        workflow = (ROOT/'.github/workflows/deploy-prp.yml').read_text()
-        self.assertIn("needs.release_control.outputs.publish_allowed == 'true'", workflow)
-        self.assertIn('environment:\n      name: production', workflow)
-
-
-if __name__ == '__main__': unittest.main()
-)
+        self.assertEqual(len(re.findall(r'(?m)^ +actions: read$', ci)), 1)
+        self.assertRegex(workflow, r'(?m)^permissions:\n  contents: read\n  actions: read$')
+        self.assertNotRegex(workflow, r'(?m)^ *(?:actions|contents|packages|id-token): write$')
         start = workflow.index('      - name: Fetch the pinned previous V31 CI-only archive')
         end = workflow.index('      - name:', start + 8)
         step = workflow[start:end]
