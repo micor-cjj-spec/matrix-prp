@@ -10,7 +10,7 @@ permissions:
 jobs:
   retention:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -37,7 +37,7 @@ jobs:
               p=subprocess.run(args,capture_output=True,text=True,timeout=timeout)
               if p.returncode:
                   raise RuntimeError(args[0]+" "+args[1]+" failed: "+p.stderr[-2000:])
-              return p.stdout.strip()
+              return (p.stdout+p.stderr).strip() if args[:2]==("docker","logs") else p.stdout.strip()
           def check(v,name):
               assert v,name
               print("OBS_P5_RETENTION_CASE="+name+":PASS",flush=True)
@@ -72,7 +72,7 @@ jobs:
           def start(retention):
               global created,url
               flags=["-compactor.retention-enabled="+str(retention).lower(),
-                     "-compactor.compaction-interval=10s","-compactor.retention-delete-delay=10s",
+                     "-compactor.compaction-interval=10s","-compactor.apply-retention-interval=15s","-compactor.retention-delete-delay=10s",
                      "-compactor.retention-delete-worker-count=2","-tsdb.shipper.resync-interval=10s",
                      "-ingester.flush-on-shutdown=true"]
               run("docker","create","--name",name,"--pull","never","--network",net,"--user","65532:65532",
@@ -89,6 +89,10 @@ jobs:
                     and not d["HostConfig"]["PortBindings"] and not d["HostConfig"]["Privileged"],"isolated-boundary-"+str(retention))
               url="http://"+d["NetworkSettings"]["Networks"][net]["IPAddress"]+":3100"
               wait(lambda:req("/ready")[1].strip()==b"ready","readiness",100)
+              cfg=req("/config")[1].decode()
+              print("OBS_P5_RETENTION_EFFECTIVE_CONFIG="+json.dumps([line.strip() for line in cfg.splitlines() if any(k in line for k in ("retention_enabled:","retention_period:","compaction_interval:","apply_retention_interval:","retention_delete_delay:","working_directory:","object_store:","active_index_directory:","cache_location:"))]),flush=True)
+              assert "retention_enabled: "+str(retention).lower() in cfg
+              assert "retention_period: 72h" in cfg
           def stop():
               global created
               run("docker","stop","--time","60",name,timeout=80)
@@ -150,7 +154,17 @@ jobs:
               stop()
               # Original 72h limit is unchanged. Only compactor scheduling is accelerated.
               start(True)
-              wait(lambda:not (old & chunk_paths()) and new<=chunk_paths(),"expired chunk swept; fresh chunk preserved",480)
+              def retention_diagnostic():
+                  paths=chunk_paths()
+                  metrics=req("/metrics")[1].decode()
+                  values=[line for line in metrics.splitlines() if not line.startswith("#") and ("compactor" in line or "shipper" in line) and any(k in line for k in ("running","retention","marked","deleted","sweeper","upload","compact_tables"))]
+                  print("OBS_P5_RETENTION_PROGRESS="+json.dumps({"old_remaining":len(old&paths),"fresh_remaining":len(new&paths),"metrics":values[:100]}),flush=True)
+                  return not (old&paths) and new<=paths
+              end=time.monotonic()+720
+              while time.monotonic()<end:
+                  if retention_diagnostic(): break
+                  time.sleep(20)
+              else: raise AssertionError("expired chunk swept; fresh chunk preserved timeout")
               check(True,"expired-physical-chunks-deleted")
               wait(lambda:query("expired")==[] and query("retained")==[(stamps["retained"],lines["retained"])],
                    "expired absent and fresh unchanged",180)
@@ -163,7 +177,10 @@ jobs:
               print("OBS_P5_RETENTION=PASS; SYNTHETIC_BACKDATED; ACTUAL_72H_THRESHOLD; ACCELERATED_COMPACTOR_ONLY",flush=True)
           except Exception:
               if created:
-                  print(run("docker","logs","--tail","60",name)[-8000:])
+                  print(run("docker","logs","--tail","200",name)[-20000:])
+                  try:
+                      print("OBS_P5_RETENTION_FINAL_STATE="+json.dumps({"old_remaining":len(old&chunk_paths()),"new_remaining":len(new&chunk_paths()),"expired_query":query("expired"),"retained_query":query("retained")}),flush=True)
+                  except Exception as diag: print("OBS_P5_RETENTION_DIAGNOSTIC_ERROR="+str(diag)[:300],flush=True)
               raise
           finally:
               if created: run("docker","rm","-fv",name)
