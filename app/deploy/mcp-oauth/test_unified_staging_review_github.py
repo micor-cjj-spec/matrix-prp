@@ -56,7 +56,7 @@ class GitHubReviewTests(unittest.TestCase):
             return copy.deepcopy(responses[path])
 
         out = self.check_result(reader, "REVIEW_FACTS_MATCH")
-        self.assertEqual(seen, [ROOT, COMMENT, PR, REF, HOLD, CI, REF, COMMENT, PR])
+        self.assertEqual(seen, [ROOT, COMMENT, PR, REF, HOLD, CI, REF, COMMENT, PR, CI])
         self.assertEqual(out["head_sha"], HEAD)
         self.assertNotIn("body", out)
 
@@ -100,7 +100,7 @@ class GitHubReviewTests(unittest.TestCase):
                 self.check_result(responses.__getitem__)
 
     def test_changed_evidence_between_reads(self):
-        for target in (REF, COMMENT, PR):
+        for target in (REF, COMMENT, PR, CI):
             responses = fixture()
             counts = {}
 
@@ -112,8 +112,10 @@ class GitHubReviewTests(unittest.TestCase):
                         row["object"]["sha"] = "0" * 40
                     elif path == COMMENT:
                         row["body"] = "changed"
+                    elif path == PR:
+                        row["state"] = "closed"
                     else:
-                        row["head"]["sha"] = "0" * 40
+                        row["run_attempt"] = 2
                 return row
 
             with self.subTest(target=target):
