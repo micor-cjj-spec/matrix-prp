@@ -1,0 +1,31 @@
+name: MCP552 disposable snapshot evidence
+on:
+  push:
+    branches: [review/mcp552-snapshot-evidence-20261213]
+    paths:
+      - 'app/deploy/mcp-oauth/ci_mcp552_snapshot_recovery.py'
+      - '.github/workflows/mcp552-snapshot-evidence-ci.yml'
+permissions:
+  contents: read
+jobs:
+  snapshot-recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    services:
+      pg:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: disposable-ci-fixture
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Prove fixed synthetic exported snapshot and restore parity
+        env:
+          MCP552_DISPOSABLE_PG: ${{ job.services.pg.id }}
+        run: python3 app/deploy/mcp-oauth/ci_mcp552_snapshot_recovery.py
