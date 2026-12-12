@@ -515,3 +515,27 @@ test('historical #529 close rejects altered run association and test ancestry',(
   return x
  }),e=>e.message==='HISTORICAL_529_TEST_PARENTS')
 })
+
+test('attested historical close is owner-Issue-only, reuses exact #529 proof and rejects hidden-list drift',()=>{
+ const {snapshot,command,api}=h529CloseFixture()
+ const id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', stateSha='40548aaf0f53f795f7e763399d215a689d9d3e20',now=new Date().toISOString()
+ const attestation=buildOwnerRulesetAttestation(policy(),{requestId:id,action:'close',requirementId:req,taskId:null,prNumber:529,headSha:h529.head,stateVersion:49,mainSha:branchSha,stateSha,observedAt:now})
+ const cmd={...command,request_id:id,note:HISTORICAL_529_PREFIX+attestation}
+ const env={...ctx,GITHUB_EVENT_NAME:'issues',GITHUB_EVENT_ACTION:'opened',GITHUB_RUN_ID:'9001',GITHUB_RUN_ATTEMPT:'1',
+ GITHUB_WORKFLOW_REF:ctx.GITHUB_REPOSITORY+'/.github/workflows/prp-collab-issue-ingress.yml@refs/heads/main'}
+ const proof={actorId:123868412,sourceIssue:999,issueCreatedAt:now,stateSha,expectedStateSha:stateSha,expectedVersion:49,note:cmd.note,historical529:true}
+ const load=route=>{
+  if(route.endsWith('/actions/runs/9001'))return {id:9001,event:'issues',path:'.github/workflows/prp-collab-issue-ingress.yml',status:'in_progress',head_branch:'main',head_sha:branchSha,run_attempt:1,actor:{login:'micor-cjj-spec',id:123868412},repository:{full_name:ctx.GITHUB_REPOSITORY,id:1261866723},created_at:now}
+  const x=api(route)
+  if(route.endsWith('/rulesets/28050327'))delete x.bypass_actors
+  return x
+ }
+ const result=trustedReviewContext(snapshot,cmd,env,load,proof)
+ assert.equal(result.ownerRulesetAttested,true);assert.equal(result.historical529Verified,true)
+ assert.throws(()=>trustedReviewContext(snapshot,cmd,ctx,load),e=>e.code==='HISTORICAL_529_EXPLICIT_MANUAL_CLOSE_REQUIRED')
+ assert.throws(()=>trustedReviewContext(snapshot,cmd,env,load,{...proof,historical529:false}),e=>e.code==='UNTRUSTED_REVIEW_ENTRYPOINT')
+ assert.throws(()=>trustedReviewContext(snapshot,cmd,env,load,{...proof,expectedStateSha:'f'.repeat(40)}),e=>e.code==='OWNER_RULESET_ISSUE_CONTEXT_REQUIRED')
+ assert.throws(()=>trustedReviewContext(snapshot,cmd,env,route=>{
+   const x=load(route);if(route.endsWith('/rulesets/28050327'))x.bypass_actors=[{actor_type:'Team',actor_id:1}];return x
+ },proof),e=>e.code==='INTEGRATION_POLICY_BYPASS_UNVERIFIED')
+})

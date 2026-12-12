@@ -428,3 +428,19 @@ test('historical #271 requires explicit action and verified evidence, updates on
   assert.equal(t.status,'IN_REVIEW');assert.equal(applyAuthenticatedIssue(out.snapshot,accepted,'2026-11-26T08:01:00Z').receipt.replayed,true)
  }
 })
+
+test('historical close requires both proofs, exact V49, and preserves task records; replay is idempotent',()=>{
+ const s=migrated();s.version=49;s.tasks.forEach(t=>t.status='DONE')
+ const x=v('close',{pr_number:529,head_sha:'4397169413cd1c43844c7ac21fddc3016e5dfcba',
+ note:'PRP_HISTORICAL_529_V1:PRP_RULESET_ATTESTATION_V1:{}'},49)
+ delete x.command.task_id
+ Object.assign(x,{historical529:true,ownerPolicy:true,expectedStateSha:'40548aaf0f53f795f7e763399d215a689d9d3e20'})
+ const proof={reviewerAuthorized:true,acceptanceApproved:true,integrationReviewVerified:true,historical529Verified:true,ownerRulesetAttested:true}
+ const now='2026-12-12T14:00:00Z'
+ for(const key of Object.keys(proof))assert.throws(()=>applyAuthenticatedIssue(s,x,now,()=>false,{...proof,[key]:false}),e=>e.code==='ISSUE_CLOSE_TRUSTED_REVIEW_REQUIRED')
+ const out=applyAuthenticatedIssue(s,x,now,()=>false,proof)
+ assert.equal(out.snapshot.version,50);assert.equal(out.snapshot.status,'CLOSED')
+ assert.deepEqual(out.snapshot.tasks,s.tasks);assert.equal(out.receipt.type,'close')
+ assert.equal(applyAuthenticatedIssue(out.snapshot,x,now).receipt.replayed,true)
+ assert.throws(()=>applyAuthenticatedIssue(out.snapshot,{...x,command:{...x.command,note:'changed'}},now),e=>e.code==='REQUEST_ID_COLLISION')
+})
