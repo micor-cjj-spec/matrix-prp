@@ -166,6 +166,13 @@ class RequestStore:
                 id TEXT PRIMARY KEY, nonce TEXT UNIQUE NOT NULL,
                 comment_id INTEGER UNIQUE NOT NULL, job_id TEXT NOT NULL,
                 action TEXT NOT NULL, digest TEXT NOT NULL, received INTEGER NOT NULL)""")
+            con.execute("""CREATE TABLE IF NOT EXISTS host_nonces (
+                nonce TEXT PRIMARY KEY, request_id TEXT NOT NULL, kind TEXT NOT NULL)""")
+            # Review candidate has not been installed. Never silently upgrade a
+            # pre-registry populated store and lose its replay evidence.
+            count = con.execute("SELECT count(*) FROM host_requests").fetchone()[0]
+            registered = con.execute("SELECT count(*) FROM host_nonces WHERE kind='request'").fetchone()[0]
+            require(count == registered, "nonce registry reconciliation required")
 
     def claim(self, req, comment_id, clock):
         with closing(sqlite3.connect(self.path, timeout=5)) as con, con:
@@ -183,15 +190,17 @@ class RequestStore:
                 require(all(binding[k] == req[k] for k in
                             ("grantId", "taskId", "target", "jobId", "manifestSha256")),
                         "query binding mismatch")
-            # Do not allow a request nonce to be reused as a job nonce or vice
-            # versa within this host request store.
-            require(con.execute("SELECT 1 FROM reservations WHERE nonce=?",
-                                (req["nonce"],)).fetchone() is None, "nonce reused")
+            # Reserve both kinds in the same write transaction, even if
+            # subsequent grant admission fails or the controller crashes.
+            # The dedicated store must not be shared with another ingress.
+            nonces = [(req["nonce"], req["requestId"], "request")]
             if req["action"] == "submit":
-                require(con.execute("SELECT 1 FROM host_requests WHERE nonce=?",
-                                    (req["binding"]["nonce"],)).fetchone() is None,
-                        "job nonce reused")
+                nonces.append((req["binding"]["nonce"], req["requestId"], "job"))
+            for nonce, _, _ in nonces:
+                require(con.execute("SELECT 1 FROM reservations WHERE nonce=?",
+                                    (nonce,)).fetchone() is None, "nonce reused")
             try:
+                con.executemany("INSERT INTO host_nonces VALUES (?,?,?)", nonces)
                 con.execute("INSERT INTO host_requests VALUES (?,?,?,?,?,?,?)",
                             (req["requestId"], req["nonce"], comment_id,
                              req["jobId"], req["action"],

@@ -41,6 +41,7 @@ class TransportTests(unittest.TestCase):
                           issuer=g.OWNER_ID, target=t.TARGET, issuedAt=self.now-1,
                           expiresAt=self.now+600, maxJobs=3,
                           scope=[dict(operation="host.info", resource="self")])
+        self.signed_grant = cms_sign(canonical(self.grant), *self.keys["approver"])
 
     def request(self, action="submit", old=None, wrong_approver=False):
         if old is None:
@@ -52,8 +53,8 @@ class TransportTests(unittest.TestCase):
                            operation="host.info", resource="self")
             job = {k: binding[k] for k in ("jobId", "nonce", "manifestSha256")}
             job.update(version=1, issuedAt=self.now, expiresAt=self.now+240, manifest=manifest)
-            signed = cms_sign(canonical(self.grant),
-                              *self.keys["wrong" if wrong_approver else "approver"])
+            signed = (cms_sign(canonical(self.grant), *self.keys["wrong"])
+                      if wrong_approver else self.signed_grant)
             req = {k: binding[k] for k in ("grantId", "taskId", "target",
                                             "jobId", "manifestSha256")}
             req.update(binding=binding, job=job, signedGrant=t.encode(signed))
@@ -108,6 +109,7 @@ class TransportTests(unittest.TestCase):
             self.assertEqual(receipt["result"]["exitCode"], 0)
         # One grant authorized two distinct jobs without a second signature.
         self.assertEqual(first["grantId"], second["grantId"])
+        self.assertEqual(first["signedGrant"], second["signedGrant"])
 
     def test_replay_and_cancel(self):
         req = self.request()
@@ -118,6 +120,20 @@ class TransportTests(unittest.TestCase):
         cancel = self.request("cancel", req)
         self.assertEqual(self.reply(cancel)["state"], "CANCELLED")
         self.assertIsNone(self.store.grants.claim(req["jobId"], host_ops.POLICY, self.clock))
+
+    def test_cross_kind_nonce_reserved_even_if_admission_fails(self):
+        bad = self.request(wrong_approver=True)
+        with self.assertRaises(InvalidJob):
+            self.reply(bad)
+        fresh = self.request()
+        fresh["nonce"] = bad["binding"]["nonce"]
+        with self.assertRaises(InvalidJob):
+            self.reply(fresh)
+        fresh = self.request()
+        fresh["binding"]["nonce"] = bad["nonce"]
+        fresh["job"]["nonce"] = bad["nonce"]
+        with self.assertRaises(InvalidJob):
+            self.reply(fresh)
 
     def test_wrong_grant_signer(self):
         req = self.request(wrong_approver=True)
