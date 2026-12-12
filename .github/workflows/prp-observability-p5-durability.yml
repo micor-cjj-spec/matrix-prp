@@ -1,0 +1,128 @@
+name: PRP observability P5 durability and Alloy release comparison
+on:
+  pull_request:
+    branches:
+      - 'feat/observability-v1-consolidated-20261212'
+    paths:
+      - '.github/workflows/prp-observability-p5-durability.yml'
+permissions:
+  contents: read
+jobs:
+  alloy-release-scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: ['v1.22.1', 'v1.23.0-rc.0']
+    steps:
+      - name: Compare public stable and RC images without running either
+        env:
+          TAG: ${{ matrix.tag }}
+        run: |
+          set -Eeuo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          case "$TAG" in v1.22.1|v1.23.0-rc.0) ;; *) exit 1;; esac
+          ref="grafana/alloy:$TAG"
+          docker pull --platform linux/amd64 "$ref"
+          digest="$(docker image inspect -f '{{index .RepoDigests 0}}' "$ref")"
+          [[ "$digest" =~ ^grafana/alloy@sha256:[a-f0-9]{64}$ ]]
+          test "$(docker image inspect -f '{{.Architecture}}' "$ref")" = amd64
+          echo "OBS_ALLOY_RELEASE=$TAG|$digest|$(docker image inspect -f '{{.Id}}' "$ref")"
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          docker save "$ref" -o "$work/image.tar"
+          chmod 755 "$work"; chmod 644 "$work/image.tar"
+          scanner=ghcr.io/aquasecurity/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+          docker pull --platform linux/amd64 "$scanner"
+          docker run --rm --cap-drop ALL --security-opt no-new-privileges --mount "type=bind,src=$work/image.tar,dst=/image.tar,readonly" "$scanner" image --input /image.tar --scanners vuln --severity HIGH,CRITICAL --ignorefile /dev/null --format json --timeout 10m --exit-code 0 > "$work/report.json"
+          python3 - "$work/report.json" <<'PY'
+          import json,sys
+          targets=json.load(open(sys.argv[1]))["Results"]
+          assert targets
+          rows=sorted((r["Target"],v["VulnerabilityID"],v["PkgName"],v["InstalledVersion"],v["Severity"]) for r in targets for v in r.get("Vulnerabilities") or [])
+          for row in rows: print("OBS_ALLOY_RELEASE_FINDING="+json.dumps(row))
+          print("OBS_ALLOY_RELEASE_HIGH_CRITICAL_ROWS="+str(len(rows)))
+          print("OBS_ALLOY_RELEASE_COMPARISON=EVIDENCE_ONLY; RC_NOT_APPROVED")
+          PY
+  p5-recreate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Reuse exact original P5 projection and verify persistent named volumes
+        run: |
+          set -Eeuo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          base=fb144920b0befbabcf86fbc8a38dc690a469f203
+          test "$(git rev-parse "$base:app/observability/p5/ci_logs.py")" = fd1cce4ac738b45576d70529ffd7c526ee361b27
+          test "$(git rev-parse "$base:app/observability/p5/config.alloy")" = 16c0dcc4b2cea4078e6d71eea22029e711723c95
+          test "$(git rev-parse "$base:app/observability/p5/loki.yml")" = 3eeea0ff1892240b3b13415085e65ac0e55b43a9
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          git archive "$base" app/observability/p5 | tar -x -C "$work"
+          cd "$work/app/observability/p5"
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("ci_logs.py")
+          source=p.read_text()
+          def rep(a,b):
+              global source
+              assert source.count(a)==1,a
+              source=source.replace(a,b)
+          rep("    network_created = False","    network_created = False\n    volumes = {}\n    commands = {}")
+          rep("            run(\"docker\", \"network\", \"create\", \"--internal\", net)", "            helper = \"python@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89\"\n            run(\"docker\",\"pull\",\"--platform\",\"linux/amd64\",helper,timeout=300)\n            for kind in (\"loki\",\"alloy\"):\n                vol=net+\"-\"+kind+\"-data\"\n                run(\"docker\",\"volume\",\"create\",vol)\n                volumes[kind]=vol\n                run(\"docker\",\"run\",\"--rm\",\"--pull\",\"never\",\"--network\",\"none\",\"--user\",\"0:0\",\"--cap-drop\",\"ALL\",\"--cap-add\",\"CHOWN\",\"--security-opt\",\"no-new-privileges\",\"--mount\",\"type=volume,src=\"+vol+\",dst=/state\",helper,\"python\",\"-c\",\"import os; os.chmod('/state',0o700); os.chown('/state',65532,65532)\")\n            run(\"docker\",\"network\",\"create\",\"--internal\",net)")
+          rep('"--tmpfs","/tmp/loki:rw,noexec,nosuid,nodev,size=128m,uid=65532,gid=65532,mode=0700"', '"--mount","type=volume,src="+volumes["loki"]+",dst=/tmp/loki"')
+          rep('"--tmpfs","/var/lib/alloy:rw,noexec,nosuid,nodev,size=32m,uid=65532,gid=65532,mode=0700"', '"--mount","type=volume,src="+volumes["alloy"]+",dst=/var/lib/alloy"')
+          rep("                cid = run(\"docker\",\"create\",\"--name\",name,*common,\"--memory\",mem,\"--memory-swap\",mem,*command)","                commands[kind]=(\"docker\",\"create\",\"--name\",name,*common,\"--memory\",mem,\"--memory-swap\",mem,*command)\n                cid = run(*commands[kind])")
+          rep('str(time.time_ns()-300_000_000_000)', 'str(query_start)')
+          rep('            def query():','            query_start=time.time_ns()-300_000_000_000\n            def query():')
+          anchor='            for name in created:\n                state = inspect(name)["State"]'
+          lines=[
+              'def snapshot():',
+              '    qs=urllib.parse.urlencode({"query":\'{job="prp-ops-synthetic"}\',"start":str(query_start),"end":str(time.time_ns()),"limit":"100"})',
+              '    doc=json.loads(fetch(url+"/loki/api/v1/query_range?"+qs))',
+              '    assert doc["status"]=="success"',
+              '    return [(stamp,line) for stream in doc["data"]["result"] for stamp,line in stream["values"]]',
+              'before=snapshot()',
+              'check(len(before)==len(expected) and {line for _,line in before}==expected,"durability-exact-initial-rows")',
+              'time.sleep(15)',
+              'run("docker","stop","--time","45",names["alloy"],timeout=60)',
+              'with OPENER.open(urllib.request.Request(url+"/flush",data=b"",method="POST"),timeout=30) as response:',
+              '    check(response.status in (200,204),"durability-flush-accepted")',
+              'run("docker","stop","--time","45",names["loki"],timeout=60)',
+              'for kind in ("alloy","loki"):',
+              '    old=inspect(names[kind])',
+              '    check(old["State"]["ExitCode"] in (0,143) and not old["State"]["OOMKilled"],"durability-graceful-stop-"+kind)',
+              '    check(any(m["Type"]=="volume" and m["Name"]==volumes[kind] for m in old["Mounts"]),"durability-original-volume-"+kind)',
+              '    run("docker","rm",names[kind])',
+              'for kind in ("loki","alloy"):',
+              '    run(*commands[kind])',
+              '    run("docker","start",names[kind])',
+              '    current=inspect(names[kind])',
+              '    check(any(m["Type"]=="volume" and m["Name"]==volumes[kind] for m in current["Mounts"]),"durability-recreated-volume-"+kind)',
+              '    check(current["HostConfig"]["ReadonlyRootfs"] and not current["HostConfig"]["PortBindings"] and current["Config"]["User"]=="65532:65532","durability-recreated-boundary-"+kind)',
+              '    if kind=="loki":',
+              '        url="http://"+current["NetworkSettings"]["Networks"][net]["IPAddress"]+":3100"',
+              '        eventually(lambda:fetch(url+"/ready").strip()==b"ready")',
+              'check(eventually(lambda:set(before)<=set(snapshot())),"durability-original-timestamps-restored")',
+              'new=project(b\'{"service":"monitor","level":"INFO","event":"scrape_recovered"}\')',
+              'check(new is not None and new not in expected,"durability-new-projection")',
+              '(fixture/"safe.jsonl").chmod(0o644)',
+              'with (fixture/"safe.jsonl").open("a") as f: f.write(new+"\\n")',
+              '(fixture/"safe.jsonl").chmod(0o444)',
+              'check(eventually(lambda:any(line==new for _,line in snapshot())),"durability-resumed-collection")',
+              'time.sleep(10)',
+              'after=snapshot()',
+              'check(len(after)==len(before)+1 and set(before)<=set(after) and {line for _,line in after}==expected|{new},"durability-no-loss-or-duplicate")',
+              'print("OBS_P5_DURABLE_RECREATE=PASS; RETENTION_EXPIRY_NOT_TESTED",flush=True)'
+          ]
+          rep(anchor,"\n".join("            "+line for line in lines)+"\n"+anchor)
+          rep('            if failures:\n                raise RuntimeError("scoped disposable cleanup failed")','            for vol in volumes.values():\n                if subprocess.run(["docker","volume","rm",vol],capture_output=True).returncode:\n                    failures.append(vol)\n            if failures:\n                raise RuntimeError("scoped disposable cleanup failed")')
+          compile(source,str(p),"exec")
+          p.write_text(source)
+          PY
+          PYTHONDONTWRITEBYTECODE=1 python3 ci_logs.py
