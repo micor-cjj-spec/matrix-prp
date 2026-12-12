@@ -3,6 +3,8 @@ from release_evidence import inventory, exact, digest, sha, schema
 from staging_build_evidence import assess_build
 from staging_runtime_evidence import assess_runtime
 from staging_database_evidence import assess_database
+from staging_oci_evidence import assess_oci_evidence
+from staging_s6_status import project_s6
 from release_evidence import markdown as inventory_markdown
 
 FIELDS = {"schemaVersion", "source", "state", "candidate", "bindingDigest",
@@ -22,10 +24,8 @@ SMOKE_STATES = {"API_SMOKE_PASS", "API_SMOKE_INCOMPLETE", "BLOCKED_RUNNER",
                 "BLOCKED_TEST_IDENTITY_NOT_CONFIRMED"}
 
 
-def build_review(bundle, projection, *, build_snapshot=None, expected_jobs=None, now=None,
-                 runtime_snapshot=None, runtime_now=None, database_snapshot=None, database_now=None):
-    """Combine existing inventory and untrusted projection without promoting any gate."""
-    report = inventory(bundle)
+def validate_projection(projection):
+    """Validate the shared untrusted P3.6 projection contract."""
     exact(projection, FIELDS, "offline staging projection")
     p = projection
     if (type(p["schemaVersion"]) is not int or p["schemaVersion"] != 1 or
@@ -54,6 +54,51 @@ def build_review(bundle, projection, *, build_snapshot=None, expected_jobs=None,
             p["identityCorrelation"] != ("INCOMPLETE" if set(findings) & OPTIONAL_FINDINGS
                                          else "CLAIMED_MATCH_ONLY")):
         raise ValueError("Inconsistent offline projection")
+    return p
+
+
+
+def correlate_oci_uat(oci_snapshot, runtime_snapshot, oci_report, runtime_report):
+    """Join already validated claims; legacy image IDs are not manifest IDs."""
+    findings = []
+    observations = {}
+    if not (oci_report["descriptor_bytes_match"] and oci_report["runtime_correlation_claimed"]
+            and runtime_report["runtime_correlation_claimed"]):
+        findings.append("OCI_UAT_COMPONENT_INCOMPLETE")
+    for phase in ("before", "after"):
+        o = oci_snapshot["runtime"][phase]
+        u = runtime_snapshot[phase]
+        if o is None or u is None:
+            findings.append("OCI_UAT_OBSERVATION_MISSING")
+            observations[phase] = None
+            continue
+        if o["observed_at"] != u["observed_at"]:
+            findings.append("OCI_UAT_OBSERVATION_TIME_MISMATCH")
+        images = {}
+        for service in ("backend", "gateway"):
+            i = o["images"][service]
+            config = u["services"][service]["config_digest"]
+            if i is None or i["config_digest"] != config:
+                findings.append("OCI_UAT_CONFIG_DIGEST_MISMATCH:" + service)
+            images[service] = {"oci_manifest_digest": i["manifest_digest"] if i else None,
+                               "oci_config_digest": i["config_digest"] if i else None,
+                               "uat_config_digest": config}
+        observations[phase] = {"oci_observed_at": o["observed_at"],
+                               "uat_observed_at": u["observed_at"], "images": images}
+    return {"source": "unverified_caller_assertions", "correlation_claimed": not findings,
+            "observations": observations, "findings": sorted(set(findings)),
+            "source_authenticated": False, "stage_verified": False}
+
+
+def build_review(bundle, projection, *, build_snapshot=None, expected_jobs=None, now=None,
+                 runtime_snapshot=None, runtime_now=None, database_snapshot=None, database_now=None,
+                 oci_snapshot=None, oci_now=None,
+                 s6_observation=None, s6_now=None):
+    """Combine existing inventory and untrusted projection without promoting any gate."""
+    report = inventory(bundle)
+    p = validate_projection(projection)
+    c, findings = p["candidate"], p["findings"]
+    smoke, passed, checks = p["readSmoke"], p["apiPassed"], p["checksExecuted"]
     candidate = report["candidate"]
     matched = (candidate["commit"] == c["commit"] and
                candidate["artifact_digest"] == c["artifactDigest"] and
@@ -86,16 +131,33 @@ def build_review(bundle, projection, *, build_snapshot=None, expected_jobs=None,
                 (claimed_ci["run_id"], claimed_ci["run_attempt"]) !=
                 (build["ci_run_id_claimed"], build["ci_attempt_claimed"])):
             blockers.append("build:INVENTORY_CI_RUN_MISMATCH")
+            build["candidate_match_claimed"] = False
         blockers.extend("build:" + f for f in build["findings"])
         report["offline_build_review"] = build
     elif expected_jobs is not None or now is not None:
         raise ValueError("Incomplete build snapshot parameters")
+    if oci_snapshot is not None:
+        exact(oci_snapshot, {"candidate_tree", "expected", "raw_bytes", "runtime"}, "OCI snapshot")
+        oci_candidate = {**candidate, "tree": oci_snapshot["candidate_tree"]}
+        oci = assess_oci_evidence(oci_candidate, oci_snapshot["expected"],
+                                  oci_snapshot["raw_bytes"], oci_snapshot["runtime"], oci_now)
+        if build_snapshot is None or build_snapshot["candidate_tree"] != oci_candidate["tree"]:
+            blockers.append("oci:OCI_BUILD_TREE_UNBOUND")
+        blockers.extend("oci:" + f for f in oci["findings"])
+        report["offline_oci_review"] = oci
+    elif oci_now is not None:
+        raise ValueError("Incomplete OCI snapshot parameters")
     if runtime_snapshot is not None:
         runtime = assess_runtime(candidate, p, runtime_snapshot, runtime_now)
         blockers.extend("runtime:" + f for f in runtime["findings"])
         report["offline_runtime_review"] = runtime
     elif runtime_now is not None:
         raise ValueError("Incomplete runtime snapshot parameters")
+    if oci_snapshot is not None and runtime_snapshot is not None:
+        cross = correlate_oci_uat(oci_snapshot, runtime_snapshot,
+                                  report["offline_oci_review"], report["offline_runtime_review"])
+        report["offline_oci_uat_correlation"] = cross
+        blockers.extend("runtime:" + f for f in cross["findings"])
     if database_snapshot is not None:
         database = assess_database(candidate, database_snapshot, database_now)
         claimed_risk = bundle["evidence"].get("risk")
@@ -127,6 +189,13 @@ def build_review(bundle, projection, *, build_snapshot=None, expected_jobs=None,
             if row["status"] == "pass":
                 row.update(status="pending", reason="INDEPENDENT_PROOF_NOT_ESTABLISHED")
     report["blockers"] = list(dict.fromkeys(blockers))
+    if s6_observation is not None:
+        s6 = project_s6(report, s6_observation, s6_now)
+        report["s6_status"] = s6
+        report["blockers"] = list(dict.fromkeys(report["blockers"] +
+                                               ["s6:" + f for f in s6["findings"]]))
+    elif s6_now is not None:
+        raise ValueError("Incomplete S6 observation parameters")
     return report
 
 
@@ -142,6 +211,9 @@ def unified_markdown(report):
     for title, field, owner in (
             ("Read smoke", "offline_staging_projection", "Staging owner (#396)"),
             ("CI and artifact", "offline_build_review", "CI / build maintainer"),
+            ("OCI descriptor bytes", "offline_oci_review", "CI / build maintainer"),
+            ("OCI / UAT correlation", "offline_oci_uat_correlation", "Staging owner / CI maintainer"),
+            ("S6 environment status", "s6_status", "Staging owner / CI maintainer"),
             ("Runtime and UAT", "offline_runtime_review", "Staging owner / module owner"),
             ("Migration, restore, risk", "offline_database_review", "Database / security reviewer")):
         lines.append("| " + title + " | " + ("Assertions reviewed; unverified" if field in report else

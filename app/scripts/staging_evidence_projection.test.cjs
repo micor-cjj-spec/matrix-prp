@@ -1,5 +1,5 @@
 const test=require("node:test"),assert=require("node:assert/strict");
-const {projectStagingReview}=require("./staging_evidence_projection.cjs");
+const {projectStagingReview,projectIntakeReadSmoke}=require("./staging_evidence_projection.cjs");
 const NOW=1700000100;
 function fixture(){
   const candidate={commit:"a".repeat(40),artifactDigest:"sha256:"+"b".repeat(64),schema:31};
@@ -74,4 +74,33 @@ test("rejects newline run identifiers and delimiter-substituted keys",()=>{
   assert.throws(()=>projectStagingReview(f,NOW),/INVALID_RUN_CONTEXT/);
   const g=fixture();delete g.before.commit;delete g.before.schema;g.before["commit|schema"]="x";
   assert.throws(()=>projectStagingReview(g,NOW),/INVALID_STAGE_IDENTITY/);
+});
+
+function intakeContext(f) {
+  return {candidate:{commit:f.candidate.commit,tree:"f".repeat(40),
+    archive_digest:f.candidate.artifactDigest,schema:f.candidate.schema},
+    resultCommentId:789,identity:{existing_account_reused:true,account_created:false,
+      ordinary_non_admin:true,credential_permissions_checked:true,mcp_grant_rows:0,login_method:"password_login"}};
+}
+test("intake adapter preserves projection identity findings and run binding",()=>{
+  const f=fixture(),context=intakeContext(f);f.after=null;
+  const result=projectIntakeReadSmoke(f,context,NOW);
+  assert.deepEqual(result.projection,projectStagingReview(f,NOW));
+  assert.equal(result.projection.identityCorrelation,"INCOMPLETE");
+  assert.ok(result.projection.findings.includes("STAGE_IDENTITY_MISSING"));
+  assert.deepEqual(result.run,f.expectedRun);
+  assert.equal(result.result_comment_id,789);
+  assert.equal(result.projection.liveVerified,false);
+});
+test("intake adapter rejects ZIP substituted for inner archive and comment conflation",()=>{
+  const f=fixture(),context=intakeContext(f);context.candidate.archive_digest="sha256:"+"e".repeat(64);
+  assert.throws(()=>projectIntakeReadSmoke(f,context,NOW),/P36_INTAKE_CANDIDATE_MISMATCH/);
+  const good=intakeContext(f);good.resultCommentId=f.expectedRun.requestCommentId;
+  assert.throws(()=>projectIntakeReadSmoke(f,good,NOW),/P36_REQUEST_RESULT_COMMENT_CONFLICT/);
+});
+test("intake adapter does not accept malformed identity or injected authority",()=>{
+  const f=fixture(),context=intakeContext(f);context.identity.mcp_grant_rows=true;
+  assert.throws(()=>projectIntakeReadSmoke(f,context,NOW),/INVALID_INTAKE_IDENTITY/);
+  const good=intakeContext(f);good.identity.productionAuthorized=true;
+  assert.throws(()=>projectIntakeReadSmoke(f,good,NOW),/INVALID_INTAKE_IDENTITY/);
 });
