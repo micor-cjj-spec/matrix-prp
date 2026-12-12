@@ -1,0 +1,60 @@
+# Temporary hosted-runner capacity evidence. No host installation, no full CI dispatch.
+name: CI-CD V2 exact V31 resource review
+on:
+  push:
+    branches: [review/cicd-v2-evidence-replay-20261213]
+    paths:
+      - '.github/workflows/cicd-v2-resource-review.yml'
+      - 'app/scripts/ci_exact_v31_resource_review.py'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  measured-startup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: review
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 9f1d0fb7dda5f9ad00b9f80b45e041516998a274
+          persist-credentials: false
+          path: candidate
+      - name: Fetch exact current and retained old OCI ZIPs only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          d="$RUNNER_TEMP/prp-resource-review"
+          mkdir -m 700 "$d"
+          fetch() {
+            local name="$1" id="$2" size="$3" sha="$4"
+            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+              --max-time 180 --max-filesize "$size" -H "Authorization: Bearer $GH_TOKEN" \
+              -H 'Accept: application/vnd.github+json' \
+              "https://api.github.com/repos/micor-cjj-spec/matrix-prp/actions/artifacts/$id/zip" \
+              -o "$d/$name.zip"
+            test "$(stat -c %s "$d/$name.zip")" = "$size"
+            echo "$sha  $name.zip" | (cd "$d" && sha256sum --check --status)
+          }
+          df -B1 / "$(docker info --format '{{.DockerRootDir}}')"
+          fetch current 16630642674 234954979 f2e8d3de39d13f1175e70d9de954f593b48f6f130c87eee369a75a4f5dfacd2d
+          fetch retained 16630044934 234944633 7f266da9a15dda282102af3ed2aa17195c8ddd5ab6434f89dbfa64193f1195a5
+      - name: Reuse original exact candidate and measure three bounded services
+        run: |
+          python3 -m py_compile review/app/scripts/ci_exact_v31_resource_review.py
+          python3 review/app/scripts/ci_exact_v31_resource_review.py "$PWD/candidate"
+      - name: Retain sanitized resource evidence (including incomplete result)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: prp-v31-capacity-review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/prp-resource-review/RESOURCE-REVIEW.json
+            ${{ runner.temp }}/prp-resource-review/RESOURCE-SAMPLES.json
+          retention-days: 7
+          if-no-files-found: warn
