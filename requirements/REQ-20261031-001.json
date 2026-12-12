@@ -3,9 +3,9 @@
   "requirement_id": "REQ-20261031-001",
   "issue_number": 132,
   "title": "多 GPT 会话共享开发任务 MVP",
-  "status": "ACTIVE",
-  "version": 49,
-  "updated_at": "2026-11-27T06:03:14.374Z",
+  "status": "CLOSED",
+  "version": 50,
+  "updated_at": "2026-12-12T15:36:13.595Z",
   "processed_requests": [
     {
       "request_id": "e296048f-fb80-495a-956a-808c561650ca",
@@ -650,6 +650,19 @@
         "request_id": "d4050005-1127-4a05-8601-000000000005",
         "version": 49,
         "status": "DONE",
+        "replayed": false
+      }
+    },
+    {
+      "request_id": "d5392026-1212-4539-8539-000000000002",
+      "fingerprint": "39b7ff54ab6df07a879562d7308d88fa6031b38537ac151d8aa8c17587f61f6b",
+      "actor": "micor-cjj-spec",
+      "receipt": {
+        "type": "close",
+        "task_id": null,
+        "request_id": "d5392026-1212-4539-8539-000000000002",
+        "version": 50,
+        "status": "CLOSED",
         "replayed": false
       }
     }
