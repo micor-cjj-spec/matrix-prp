@@ -138,10 +138,21 @@ def verify_sources():
                   check=False).returncode == 0, "retained-convergence-snapshot")
         check(changed(canonical, convergence) == convergence_paths,
               "exact-historical-convergence-scope")
-        check(changed(consolidated, "HEAD") == adaptations | extra_paths | convergence_paths,
+        registry_snapshot = "83e5c8399f0d40c95f8f22952c19d4338ec81935"
+        registry_paths = {".github/workflows/prp-observability-local-registry-roundtrip.yml"}
+        check(not registry_paths & (baseline_paths | extra_paths | convergence_paths),
+              "exact-registry-rehearsal-addition")
+        check(cmd("git", "merge-base", "--is-ancestor", registry_snapshot, "HEAD",
+                  check=False).returncode == 0, "retained-registry-rehearsal-snapshot")
+        check(changed("91c258953059cb2139662ab6f4d481bd48770c39", registry_snapshot) == registry_paths,
+              "exact-historical-registry-scope")
+        for path in registry_paths:
+            check(entry("HEAD", path) == entry(registry_snapshot, path),
+                  "preserved-registry-rehearsal-" + path)
+        check(changed(consolidated, "HEAD") == adaptations | extra_paths | convergence_paths | registry_paths,
               "exact-consolidated-adaptation-and-extension-scope")
-        check(changed(consolidated_base, "HEAD") == baseline_paths | extra_paths | convergence_paths,
-              "exact-152-path-final-scope")
+        check(changed(consolidated_base, "HEAD") == baseline_paths | extra_paths | convergence_paths | registry_paths,
+              "exact-153-path-final-scope")
         for path in convergence_paths - {"app/observability/integration/ci-acceptance-evidence.json"}:
             check(entry("HEAD", path) == entry(convergence, path),
                   "preserved-convergence-" + path)

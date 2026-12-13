@@ -2,7 +2,7 @@
   "schema": "prp.observability.acceptance-evidence.v1",
   "scope": "CI_ONLY_NOT_DEPLOYMENT_AUTHORIZATION",
   "canonical_source": "fb144920b0befbabcf86fbc8a38dc690a469f203",
-  "as_of": "2026-12-13T06:29:09Z",
+  "as_of": "2026-12-13T06:41:03Z",
   "status": "BLOCKED",
   "evidence": {
     "grafana": {
@@ -130,7 +130,46 @@
       "supporting_workflows_pass": 20,
       "integration_pr": 568,
       "integration_workflows_pass": 9,
-      "scope": "Historical accepted source baseline, not a claim for subsequent HEAD; baseline P1 does not substitute for patched image regression"
+      "scope": "Historical accepted source baseline, not a claim for subsequent HEAD; baseline P1 does not substitute for patched image regression",
+      "followup": {
+        "status": "PASS",
+        "head": "91c258953059cb2139662ab6f4d481bd48770c39",
+        "full_ci_run": 49076998596,
+        "full_ci_jobs": 30,
+        "full_ci_pass": 30,
+        "supporting_workflows_pass": 20,
+        "scope": "Accepted prior evidence-only HEAD; subsequent HEAD requires regression"
+      }
+    },
+    "local_registry_rehearsal": {
+      "status": "PASS",
+      "pr": 569,
+      "head": "83e5c8399f0d40c95f8f22952c19d4338ec81935",
+      "run": 49077281873,
+      "job": 150964081188,
+      "workflow": ".github/workflows/prp-observability-local-registry-roundtrip.yml",
+      "workflow_blob": "59dd7b8a6808f874ecef496c53d328459d26a5f0",
+      "scope": "LOOPBACK_REGISTRY_REHEARSAL_ONLY",
+      "artifacts": [
+        16632842023,
+        16632390260,
+        16657224699
+      ],
+      "layers": {
+        "grafana": 14,
+        "alertmanager": 9,
+        "alloy": 8
+      },
+      "manifest_config_layer_checks": "PASS",
+      "digest_pull_exact": "PASS",
+      "receipt": {
+        "artifact": 16661100294,
+        "name": "obs-local-registry-receipt-49077281873-1",
+        "size": 3485,
+        "zip_sha256": "a070aedd07573683f78de76664745bf4ed6ee1eb1b83b43a88af38440b848e82",
+        "expires_at": "2026-12-27T06:38:57Z"
+      },
+      "external_publication": false
     }
   },
   "remaining": [
@@ -259,6 +298,7 @@
       "Only approved registry repository plus actual immutable manifest digest may fill a deployment image reference",
       "Preserve source artifact bytes and verify config/layers after registry roundtrip; no rebuild substitution",
       "No publication, deployment, host start, or release-lock change authorized by this mapping"
-    ]
+    ],
+    "local_registry_rehearsal": "PASS; local manifest is not approved deployment registry reference"
   }
 }
