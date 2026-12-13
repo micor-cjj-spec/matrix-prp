@@ -32,7 +32,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
-@SpringBootTest
+// The consent path resolves the configured credential before starting the mocked stream.
+@SpringBootTest(properties = "matrix-prp.ai.deepseek.api-key=synthetic-context-test-only")
 @AutoConfigureMockMvc(print = org.springframework.boot.test.autoconfigure.web.servlet.MockMvcPrint.NONE)
 @ActiveProfiles("test")
 class AiBusinessContextTests {
@@ -124,6 +125,9 @@ class AiBusinessContextTests {
             .header(HttpHeaders.AUTHORIZATION,bearer(friend)).contentType(MediaType.APPLICATION_JSON)
             .content("{\"scopes\":[\"tasks\",\"practice\",\"wellness\"]}"))
             .andExpect(status().isOk()).andExpect(header().string(HttpHeaders.CACHE_CONTROL,"no-store"))
+            .andExpect(jsonPath("$.data.provider").value("deepseek"))
+            .andExpect(jsonPath("$.data.model").value("deepseek-chat"))
+            .andExpect(jsonPath("$.data.personalKey").value(false))
             .andExpect(jsonPath("$.data.data.practice.correct").value(7))
             .andExpect(jsonPath("$.data.data.wellness.exerciseMinutes").value(40))
             .andReturn().getResponse().getContentAsString();

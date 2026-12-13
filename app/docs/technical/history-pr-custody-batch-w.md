@@ -14,3 +14,7 @@ Base 7935b58884c86fffbf08f0a074ae70c6bc36bccb; original #249 history retained as
 ## Batch AQ — engineering regression convergence
 
 The combined #92/#94/#249/#354 candidate adds `frontend-interaction-regressions` to L2 because it runs synthetic Chromium E2E as well as unit tests. Current CI has 33 definitions and 36 runtime jobs; all existing jobs and required status contexts are retained. The inventory is classification only, not an execution bypass or new branch protection rule. The previous inventory and custody document are retained in the original parent. The historical source gate template remains inert (`.example`). No production activation or deployment is authorized.
+
+## Combined #501 integration
+
+The main OAuth review-video matrix is now three modes; inventory at that historical checkpoint covered 32 job definitions and 35 expanded CI jobs; superseded by the Batch AQ 33-definition / 36-job inventory above. Contract is added to the existing deployment-gate job. The existing `ci_prepare_maven_3916.sh` already uses the same pinned SHA-512 and the official Apache URL, with bounded download retry and verification before extraction. Retain the standalone historical verifier without introducing a second download path. Historical unresolved trigger, direct-loopback and UI/browser items remain separate; no blanket closure claim.

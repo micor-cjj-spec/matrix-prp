@@ -5,7 +5,8 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -19,15 +20,19 @@ import org.springframework.web.server.ResponseStatusException;
 public class AiContextConsentService {
     private static final long TTL_MILLIS = 3 * 60_000L;
     private static final int MAX_PENDING = 2048;
-    public record Prepared(String previewId, List<String> scopes, LocalDate date, Map<String,Object> data) {}
+    private static final int MAX_PENDING_PER_OWNER = 64;
+    public record Prepared(String previewId, List<String> scopes, LocalDate date, Map<String,Object> data,
+                           String provider, String model, boolean personalKey) {}
     public record Confirmed(String contextToken, List<String> scopes) {}
+    public record AuthorizedContext(AiContextService.Snapshot snapshot, String provider,
+                                    String model, boolean personalKey) {}
     private record Grant(long userId, AiContextService.Snapshot snapshot,
-                         String provider, String model, long expiresAt) {}
+                         String provider, String model, boolean personalKey, long expiresAt) {}
 
     private final AiContextService context;
     private final AiSettingsService settings;
-    private final ConcurrentHashMap<String, Grant> previews = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<String, Grant> confirmed = new ConcurrentHashMap<>();
+    private final PersonalOsGrantRegistry<Grant> grants = new PersonalOsGrantRegistry<>(
+        MAX_PENDING, MAX_PENDING_PER_OWNER, Grant::userId, Grant::expiresAt, System::currentTimeMillis);
 
     public AiContextConsentService(AiContextService context, AiSettingsService settings) {
         this.context = context; this.settings = settings;
@@ -37,35 +42,36 @@ public class AiContextConsentService {
         long user = CurrentUser.id();
         AiContextService.Snapshot snapshot = context.preview(scopes);
         context.json(snapshot); // fail closed on oversized context
-        purgeExpired();
-        if (previews.size() + confirmed.size() >= MAX_PENDING)
-            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Too many pending context approvals");
         AiSettingsStore.Selection chosen = settings.selection(user);
         String id = UUID.randomUUID().toString();
-        previews.put(id, new Grant(user, snapshot, chosen.provider(), chosen.model(), expiry()));
-        return new Prepared(id, snapshot.scopes(), snapshot.date(), snapshot.data());
+        boolean personalKey = settings.hasPersonalKey(user, chosen.provider());
+        if (!grants.putPreview(id, new Grant(user, snapshot, chosen.provider(), chosen.model(),
+            personalKey, expiry())))
+            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Too many pending context approvals");
+        return new Prepared(id, snapshot.scopes(), snapshot.date(), snapshot.data(),
+            chosen.provider(), chosen.model(), personalKey);
     }
 
     public Confirmed confirm(String previewId) {
         long user = CurrentUser.id();
-        Grant draft = previews.get(previewId);
+        Grant draft = grants.peek(previewId, false);
         requireGrant(draft, user);
-        if (!previews.remove(previewId, draft))
-            throw invalid();
+        if (settings.hasPersonalKey(user, draft.provider()) != draft.personalKey()) throw credentialChanged();
         String token = UUID.randomUUID().toString();
-        confirmed.put(token, draft);
+        if (!grants.approve(previewId, token, draft)) throw invalid();
         return new Confirmed(token, draft.snapshot().scopes());
     }
 
-    public AiContextService.Snapshot consume(String token, List<String> expectedScopes) {
+    public AuthorizedContext consume(String token, List<String> expectedScopes) {
         long user = CurrentUser.id();
-        Grant grant = confirmed.get(token);
+        Grant grant = grants.peek(token, true);
         requireGrant(grant, user);
         if (!grant.snapshot().scopes().equals(expectedScopes))
             throw invalid();
-        if (!confirmed.remove(token, grant))
+        if (!grants.consume(token, grant))
             throw invalid();
-        return grant.snapshot();
+        if (settings.hasPersonalKey(user, grant.provider()) != grant.personalKey()) throw credentialChanged();
+        return new AuthorizedContext(grant.snapshot(), grant.provider(), grant.model(), grant.personalKey());
     }
 
     private void requireGrant(Grant grant, long user) {
@@ -80,12 +86,13 @@ public class AiContextConsentService {
     }
 
     private static long expiry() { return System.currentTimeMillis() + TTL_MILLIS; }
+    static ResponseStatusException credentialChanged() {
+        return new ResponseStatusException(HttpStatus.CONFLICT,
+            "AI credential source changed; review again before external sharing");
+    }
     private static ResponseStatusException invalid() {
         return new ResponseStatusException(HttpStatus.BAD_REQUEST, "Context approval missing, expired, or already used");
     }
-    private void purgeExpired() {
-        long now = System.currentTimeMillis();
-        previews.entrySet().removeIf(item -> item.getValue().expiresAt() <= now);
-        confirmed.entrySet().removeIf(item -> item.getValue().expiresAt() <= now);
-    }
+    @PostConstruct void startGrantCleanup() { grants.startCleanup(15_000); }
+    @PreDestroy void stopGrantCleanup() { grants.close(); }
 }

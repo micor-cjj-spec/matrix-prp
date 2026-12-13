@@ -328,11 +328,13 @@ if ! keytool -importcert -noprompt -alias prp-e2e-ci-ca -storetype PKCS12 \
 fi
 echo "E2E TLS: disposable Java certificate trust configured."
 
+# Reuse the existing reviewed official Maven 3.9.16 acquisition path.
+# Fail before package execution on download, checksum or extraction errors.
+bash app/deploy/mcp-staging/ci_prepare_maven_3916.sh
 (
   cd app/backend
-  chmod +x mvnw
-  # #313: retry only classified transport/bootstrap failures on the disposable runner.
-  bash ../deploy/mcp-staging/ci_retry_maven_build.sh E2E ./mvnw -B -ntp -DskipTests package
+  # #313: retry only classified dependency transport failures, not unknown build failures.
+  bash ../deploy/mcp-staging/ci_retry_maven_build.sh E2E "$RUNNER_TEMP/apache-maven-3.9.16/bin/mvn" -B -ntp -DskipTests package
 )
 echo "E2E PRP: Java 21 JAR built from review branch."
 # Verify the ZIP central directory of the exact freshly built Spring Boot JAR.
