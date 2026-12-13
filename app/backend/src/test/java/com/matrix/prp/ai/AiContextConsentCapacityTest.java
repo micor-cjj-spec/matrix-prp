@@ -72,7 +72,7 @@ class AiContextConsentCapacityTest {
         assertThatThrownBy(()->service.consume(token,scopes)).isInstanceOf(ResponseStatusException.class);
         as(7);
         assertThatThrownBy(()->service.consume(token,List.of("finance"))).isInstanceOf(ResponseStatusException.class);
-        assertThat(service.consume(token,scopes)).isEqualTo(snapshot);
+        assertThat(service.consume(token,scopes).snapshot()).isEqualTo(snapshot);
         assertThatThrownBy(()->service.consume(token,scopes)).isInstanceOf(ResponseStatusException.class);
         assertThat(service.preview(scopes)).isNotNull();
     }
