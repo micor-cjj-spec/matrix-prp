@@ -138,12 +138,16 @@ def restore_client(token, endpoint, original):
 
 
 def negative_assertions(key, jwk):
-    for kind, kid, aud in (("unknown_kid", "ci-unknown-key", TOKEN_ENDPOINT),
-                           ("wrong_aud", jwk["kid"], "https://invalid.example.invalid/token")):
+    for kind, kid, aud, expires, bad_signature in (
+            ("unknown_kid", "ci-unknown-key", TOKEN_ENDPOINT, 60, False),
+            ("wrong_aud", jwk["kid"], "https://invalid.example.invalid/token", 60, False),
+            ("expired", jwk["kid"], TOKEN_ENDPOINT, -90, False),
+            ("wrong_signature", jwk["kid"], TOKEN_ENDPOINT, 60, True)):
         status, _, raw = cimd.request(TOKEN_ENDPOINT, method="POST", form={
             "grant_type": "refresh_token", "refresh_token": "ci-invalid-refresh-token",
             "client_id": exact.CLIENT, "client_assertion_type": ASSERTION_TYPE,
-            "client_assertion": assertion(key, issuer=exact.CLIENT, subject=exact.CLIENT, kid=kid, aud=aud)})
+            "client_assertion": assertion(key, issuer=exact.CLIENT, subject=exact.CLIENT, kid=kid, aud=aud,
+                                          expires=expires, replace_signature=bad_signature)})
         if status not in (400, 401) or json.loads(raw).get("error") != "invalid_client":
             raise RuntimeError("INVALID_CLIENT_ASSERTION_NOT_REJECTED_" + kind.upper())
         print("PASS EXACT INLINE CI: " + kind + " rejected as invalid_client.")
