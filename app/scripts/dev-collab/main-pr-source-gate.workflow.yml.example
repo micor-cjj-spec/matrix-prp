@@ -1,0 +1,85 @@
+# REVIEW TEMPLATE ONLY: stored outside .github/workflows; never active here.
+# A separate governance cutover must authorize any promotion.
+name: PRP trusted main source guard (proposal)
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  main-pr-source-dev:
+    name: main-pr-source-dev
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Evaluate trusted event metadata without checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          ACTIONS = {"opened", "reopened", "synchronize", "edited", "ready_for_review"}
+          LIMIT = 1024 * 1024
+
+          def unique_pairs(pairs):
+              result = {}
+              for key, value in pairs:
+                  if key in result:
+                      raise ValueError("duplicate event key")
+                  result[key] = value
+              return result
+
+          def identity(value, repo, repo_id):
+              return (type(value) is dict
+                      and type(value.get("id")) is int
+                      and value["id"] == repo_id
+                      and value.get("full_name") == repo)
+
+          def allowed(event, repo, repo_id):
+              if type(event) is not dict or type(repo_id) is not int or repo_id <= 0:
+                  return False
+              if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+                  return False
+              if type(event.get("action")) is not str or event["action"] not in ACTIONS:
+                  return False
+              if not identity(event.get("repository"), repo, repo_id):
+                  return False
+              pr = event.get("pull_request")
+              if type(pr) is not dict:
+                  return False
+              head, base = pr.get("head"), pr.get("base")
+              return (type(head) is dict and type(base) is dict
+                      and head.get("ref") == "dev" and base.get("ref") == "main"
+                      and identity(head.get("repo"), repo, repo_id)
+                      and identity(base.get("repo"), repo, repo_id))
+
+          def main():
+              if os.environ.get("GITHUB_EVENT_NAME") != "pull_request_target":
+                  return False
+              repo = os.environ.get("GITHUB_REPOSITORY", "")
+              rid = os.environ.get("GITHUB_REPOSITORY_ID", "")
+              if not re.fullmatch(r"[1-9][0-9]{0,19}", rid):
+                  return False
+              try:
+                  with Path(os.environ["GITHUB_EVENT_PATH"]).open("rb") as stream:
+                      raw = stream.read(LIMIT + 1)
+                  if not 0 < len(raw) <= LIMIT:
+                      return False
+                  event = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_pairs,
+                                     parse_constant=lambda _: (_ for _ in ()).throw(ValueError("invalid constant")))
+                  return allowed(event, repo, int(rid))
+              except (OSError, KeyError, TypeError, ValueError, RecursionError):
+                  return False
+
+          if main():
+              print("PASS main-pr-source-dev: same-repository dev -> main; policy review only")
+          else:
+              print("FAIL main-pr-source-dev: invalid or unauthorized PR source", file=sys.stderr)
+              sys.exit(1)
+          PY
