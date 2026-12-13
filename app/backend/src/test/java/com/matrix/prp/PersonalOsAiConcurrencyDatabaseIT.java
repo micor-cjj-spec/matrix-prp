@@ -25,6 +25,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -242,7 +244,10 @@ class PersonalOsAiConcurrencyDatabaseIT {
                     .isEqualTo(HttpStatus.NOT_FOUND));
 
             as(owner);
-            chats.softDelete(owner.id(),chat.id());
+            // Revocation must use the same owner lock as memory confirmation.
+            // This helper holds the real InnoDB row while an independent
+            // transaction attempts deletion, then releases it and awaits commit.
+            deleteWithOwnerLockHeld(owner,chat.id());
             assertThat(memories.listCurrent())
                 .extracting(PersonalMemoryService.Memory::id)
                 .doesNotContain(confirmed.id());
@@ -276,6 +281,44 @@ class PersonalOsAiConcurrencyDatabaseIT {
             jdbc.update("DELETE FROM prp_ai_conversations WHERE id=? AND user_id=?",
                 chat.id(),owner.id());
             jdbc.update("DELETE FROM prp_users WHERE id IN (?,?)",owner.id(),other.id());
+        }
+    }
+
+    private void deleteWithOwnerLockHeld(UserAccount owner,String conversationId)
+            throws Exception {
+        ExecutorService pool=Executors.newSingleThreadExecutor();
+        CountDownLatch entered=new CountDownLatch(1);
+        AtomicReference<Future<?>> deletion=new AtomicReference<>();
+        try {
+            var transaction=new TransactionTemplate(transactions);
+            transaction.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+            transaction.executeWithoutResult(status -> {
+                assertThat(jdbc.queryForObject(
+                    "SELECT id FROM prp_users WHERE id=? FOR UPDATE",
+                    Long.class,owner.id())).isEqualTo(owner.id());
+                deletion.set(pool.submit(() -> {
+                    as(owner);
+                    try {
+                        entered.countDown();
+                        chats.softDelete(owner.id(),conversationId);
+                    } finally {
+                        SecurityContextHolder.clearContext();
+                    }
+                }));
+                try {
+                    assertThat(entered.await(15,TimeUnit.SECONDS)).isTrue();
+                    assertThatThrownBy(() -> deletion.get().get(2,TimeUnit.SECONDS))
+                        .isInstanceOf(TimeoutException.class);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("Source revocation race interrupted",e);
+                }
+            });
+            deletion.get().get(40,TimeUnit.SECONDS);
+            assertThat(chats.owns(owner.id(),conversationId)).isFalse();
+        } finally {
+            pool.shutdownNow();
+            assertThat(pool.awaitTermination(15,TimeUnit.SECONDS)).isTrue();
         }
     }
 
