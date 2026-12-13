@@ -74,7 +74,7 @@ jobs:
               flags=["-compactor.retention-enabled="+str(retention).lower(),
                      "-compactor.compaction-interval=10s","-compactor.apply-retention-interval=15s","-compactor.retention-delete-delay=10s",
                      "-compactor.retention-delete-worker-count=2","-tsdb.shipper.resync-interval=10s",
-                     "-ingester.flush-on-shutdown=true"]
+                     "-ingester.flush-on-shutdown=true","-ingester.checkpoint-duration=10s"]
               run("docker","create","--name",name,"--pull","never","--network",net,"--user","65532:65532",
                   "--read-only","--cap-drop","ALL","--security-opt","no-new-privileges","--memory","512m",
                   "--memory-swap","512m","--cpus","0.75","--pids-limit","128",
@@ -102,6 +102,8 @@ jobs:
               run("docker","stop","--time","60",name,timeout=80)
               d=json.loads(run("docker","inspect",name))[0]
               check(d["State"]["ExitCode"] in (0,143) and not d["State"]["OOMKilled"],"graceful-stop")
+              logs=run("docker","logs",name)
+              print("OBS_P5_STOP_WAL="+json.dumps([line for line in logs.splitlines() if any(k in line for k in ("checkpoint","WAL recovery","recovering from WAL","flushing stream","failed to apply retention"))][-40:]),flush=True)
               run("docker","rm",name)
               created=False
           def chunk_paths():
@@ -111,6 +113,21 @@ jobs:
                   "--user","65532:65532","--cap-drop","ALL","--security-opt","no-new-privileges",
                   "--mount","type=volume,src="+vol+",dst=/state,readonly,volume-nocopy",helper,"python","-c",code)
               return set(json.loads(out))
+          def checkpoint_count():
+              metrics=req("/metrics")[1].decode().splitlines()
+              def val(name):
+                  rows=[line for line in metrics if line.startswith(name+" ")]
+                  assert len(rows)==1,name
+                  return float(rows[0].split()[-1])
+              assert val("loki_ingester_checkpoint_creations_failed_total")==0
+              # Upstream PerformCheckpoint returns early for zero series, before duration Observe.
+              # Count atomically finished checkpoints, including empty ones, and require no failed creations.
+              logs=run("docker","logs",name)
+              return sum(\'msg="atomic checkpoint finished"\' in line for line in logs.splitlines())
+          def checkpoint_after_flush(label):
+              previous=checkpoint_count()
+              wait(lambda:checkpoint_count()>=previous+2,"two completed WAL checkpoints "+label,100)
+              check(True,"wal-checkpoint-after-flush-"+label)
           now=time.time_ns()
           hour=3600*10**9
           stamps={"expired":str(now-96*hour),"retained":str(now-48*hour)}
@@ -148,6 +165,7 @@ jobs:
               check(bool(old) and bool(new) and old.isdisjoint(new),"distinct-physical-chunks")
               for b in stamps:
                   wait(lambda:query(b)==[(stamps[b],lines[b])],"seed query "+b,100)
+              checkpoint_after_flush("seed")
               stop()
               # Control: both rows must survive container recreation with deletion disabled.
               start(False)
@@ -155,6 +173,7 @@ jobs:
                   wait(lambda:query(b)==[(stamps[b],lines[b])],"persisted pre-retention "+b,120)
                   check(True,"pre-retention-persisted-"+b)
               check(old|new<=chunk_paths(),"pre-retention-physical-chunks")
+              checkpoint_after_flush("pre-retention-recreate")
               stop()
               # Original 72h limit is unchanged. Only compactor scheduling is accelerated.
               start(True)
@@ -173,17 +192,19 @@ jobs:
               wait(lambda:query("expired")==[] and query("retained")==[(stamps["retained"],lines["retained"])],
                    "expired absent and fresh unchanged",180)
               check(True,"72h-query-boundary")
+              checkpoint_after_flush("post-retention")
+              check(chunk_paths()==new,"exact-post-retention-chunk-inventory")
               stop()
               start(True)
               wait(lambda:query("expired")==[] and query("retained")==[(stamps["retained"],lines["retained"])],
                    "retention durable across recreation",120)
-              check(not (old & chunk_paths()) and new<=chunk_paths(),"72h-physical-boundary-after-recreate")
+              check(chunk_paths()==new,"72h-physical-boundary-after-recreate")
               print("OBS_P5_RETENTION=PASS; SYNTHETIC_BACKDATED; ACTUAL_72H_THRESHOLD; ACCELERATED_COMPACTOR_ONLY",flush=True)
           except Exception:
               if created:
                   print(run("docker","logs","--tail","200",name)[-20000:])
                   try:
-                      print("OBS_P5_RETENTION_FINAL_STATE="+json.dumps({"old_remaining":len(old&chunk_paths()),"new_remaining":len(new&chunk_paths()),"expired_query":query("expired"),"retained_query":query("retained")}),flush=True)
+                      print("OBS_P5_RETENTION_FINAL_STATE="+json.dumps({"old_remaining":len(old&chunk_paths()),"new_remaining":len(new&chunk_paths()),"unexpected_chunk_count":len(chunk_paths()-(old|new)),"expired_query":query("expired"),"retained_query":query("retained")}),flush=True)
                   except Exception as diag: print("OBS_P5_RETENTION_DIAGNOSTIC_ERROR="+str(diag)[:300],flush=True)
               raise
           finally:

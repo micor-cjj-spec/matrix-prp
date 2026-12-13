@@ -40,9 +40,10 @@ jobs:
           83dd1d6fe934cac67a2a25e05fd0cdcc421736d1 9111706d9bd11ade6da13af6d3f265fcb82c00e2 internal/component/otelcol/config_http.go
           3dfaafeb5861c1f9571498ee16a298def99e900a aef94e1e2e20f6a6057f269ba99ef6a3811f68cc internal/component/otelcol/exporter/datadog/config/config_datadog.go
           adc4b891040466ea8d517c98138fe7b68a9ddabf c5aea3d71987932814dbc190b7922ed1699c5baf internal/component/otelcol/config_http_test.go
+          5f3d10e7ef33561391defd650bba174d1ce3eb87 dad0ea7cf32f0ca7a90d2edb3b667deb23418bb2 internal/component/otelcol/exporter/splunkhec/config/splunkhec.go
           FILES
-          git diff -- internal/component/otelcol/config_http.go internal/component/otelcol/config_http_test.go internal/component/otelcol/exporter/datadog/config/config_datadog.go > "$RUNNER_TEMP/obs-alloy-evidence/http-compat.patch"
-          test "$(git diff --name-only | wc -l)" = 3
+          git diff -- internal/component/otelcol/config_http.go internal/component/otelcol/config_http_test.go internal/component/otelcol/exporter/datadog/config/config_datadog.go internal/component/otelcol/exporter/splunkhec/config/splunkhec.go > "$RUNNER_TEMP/obs-alloy-evidence/http-compat.patch"
+          test "$(git diff --name-only | wc -l)" = 4
           python3 - <<'PY'
           from pathlib import Path
           p=Path("Dockerfile")
@@ -60,7 +61,7 @@ jobs:
               && go list -m all > /patch-evidence/root-after.txt \\
               && (cd collector && go list -m all) > /patch-evidence/collector-after.txt \\
               && git diff -- go.mod go.sum collector/go.mod collector/go.sum > /patch-evidence/dependencies.patch \\
-              && test -z "$(git diff --name-only -- . ':!go.mod' ':!go.sum' ':!collector/go.mod' ':!collector/go.sum' ':!internal/component/otelcol/config_http.go' ':!internal/component/otelcol/config_http_test.go' ':!internal/component/otelcol/exporter/datadog/config/config_datadog.go')"
+              && test -z "$(git diff --name-only -- . ':!go.mod' ':!go.sum' ':!collector/go.mod' ':!collector/go.sum' ':!internal/component/otelcol/config_http.go' ':!internal/component/otelcol/config_http_test.go' ':!internal/component/otelcol/exporter/datadog/config/config_datadog.go' ':!internal/component/otelcol/exporter/splunkhec/config/splunkhec.go')"
           """
           assert s.count("###\n\nFROM docker.io/library/ubuntu:")==1
           s=s.split("###\n\nFROM docker.io/library/ubuntu:",1)[0]
@@ -70,7 +71,7 @@ jobs:
           assert s.count(anchor2)==1
           s=s.replace(anchor2,"SKIP_CODE_GENERATION=1 SKIP_UI_BUILD=1 \\")
           s+="""
-          RUN go test -mod=readonly ./internal/component/otelcol ./internal/component/otelcol/exporter/datadog/config
+          RUN go test -mod=readonly ./internal/component/otelcol ./internal/component/otelcol/exporter/datadog/config ./internal/component/otelcol/exporter/splunkhec/config
           RUN go version -m /src/alloy/build/alloy > /patch-evidence/buildinfo.txt && \\
               grep -E 'go.opentelemetry.io/collector/config/configgrpc[[:space:]]+v1.71.0' /patch-evidence/buildinfo.txt && \\
               grep -E 'go.opentelemetry.io/collector/config/confighttp[[:space:]]+v1.71.0' /patch-evidence/buildinfo.txt && \\

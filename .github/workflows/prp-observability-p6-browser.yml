@@ -38,6 +38,9 @@ jobs:
           python3 -m playwright install --with-deps chromium webkit
       - name: Test actual compiled Vue route with synthetic identities and intercepted navigation
         working-directory: app/web
+        env:
+          VITE_APP_BASE: /prp/
+          VITE_API_BASE: /prp/api
         run: |
           set -Eeuo pipefail
           npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > "$RUNNER_TEMP/p6-preview.log" 2>&1 &
@@ -48,6 +51,18 @@ jobs:
             sleep 1
           done
           curl -fsS http://127.0.0.1:4173/prp/ >/dev/null
+          python3 - <<'STATIC'
+          import re,urllib.request
+          base="http://127.0.0.1:4173"
+          html=urllib.request.urlopen(base+"/prp/").read().decode()
+          assets=re.findall(r'<script[^>]+src="([^"]+)"',html)
+          assert assets, "no compiled scripts"
+          for asset in assets:
+              assert asset.startswith("/prp/assets/"),asset
+              with urllib.request.urlopen(base+asset) as res:
+                  assert "javascript" in res.headers.get("Content-Type","").lower(),(asset,res.headers.get("Content-Type"))
+          print("OBS_P6_COMPILED_BASE=PASS")
+          STATIC
           python3 - <<'PY'
           import json,re
           from urllib.parse import urlsplit
@@ -90,6 +105,8 @@ jobs:
                               r.continue_()
                           ctx.route("**/*",route)
                           page=ctx.new_page()
+                          page.on("pageerror",lambda exc:print("OBS_P6_PAGE_ERROR="+str(exc)[:300],flush=True))
+                          page.on("requestfailed",lambda q:print("OBS_P6_REQUEST_FAILED="+urlsplit(q.url).path+"|"+str(q.failure)[:120],flush=True))
                           return ctx,page,calls,nav,unexpected,state
                       def clean(ctx,calls,nav,unexpected):
                           assert not unexpected,unexpected
@@ -104,7 +121,7 @@ jobs:
                       clean(ctx,calls,nav,unexpected); mark(engine,"anonymous-direct-denied")
                       ctx,page,calls,nav,unexpected,state=scenario("ordinary")
                       page.goto(base+"/me")
-                      expect(page.get_by_text("个人用户",exact=True)).to_be_visible()
+                      expect(page.locator(".prp-profile-role")).to_have_text("个人用户")
                       expect(page.get_by_role("link",name="统一监控与运维")).to_have_count(0)
                       page.goto(base+"/me/observability")
                       expect(page).to_have_url(base+"/me")
@@ -147,7 +164,7 @@ jobs:
                       expect(link).to_have_attribute("rel","noopener noreferrer")
                       expect(link).to_have_attribute("referrerpolicy","no-referrer")
                       assert not nav
-                      with page.expect_popup() as opened:
+                      with ctx.expect_page() as opened:
                           link.click()
                       popup=opened.value
                       expect(popup.get_by_role("heading",name="Independent authentication fixture")).to_be_visible()
