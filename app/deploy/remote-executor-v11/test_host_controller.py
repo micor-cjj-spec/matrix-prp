@@ -1,6 +1,7 @@
 """Offline controller tests; no target changes or service starts."""
 import contextlib
 import hashlib
+import sqlite3
 import tempfile
 import unittest
 import uuid
@@ -45,6 +46,46 @@ class ControllerTests(unittest.TestCase):
              patch.object(c, "locked", return_value=contextlib.nullcontext(acquired)), \
              patch.object(c, "checked_store", return_value=self.store):
             return c.dispatch_once(self.clock)
+
+    def test_exact_store_schema_and_populated_database(self):
+        c.verify_store_schema(self.store.path)
+        jid = self.job()
+        c.verify_store_schema(self.store.path)
+        self.assertEqual(self.store.status(jid)["state"], "QUEUED")
+
+    def test_store_rejects_additional_trigger_and_table(self):
+        with contextlib.closing(sqlite3.connect(self.store.path)) as con, con:
+            con.execute("""CREATE TRIGGER unexpected AFTER INSERT ON grants
+                           BEGIN SELECT 1; END""")
+        with self.assertRaisesRegex(InvalidJob, "schema drift"):
+            c.verify_store_schema(self.store.path)
+        with contextlib.closing(sqlite3.connect(self.store.path)) as con, con:
+            con.execute("DROP TRIGGER unexpected")
+            con.execute("CREATE TABLE unexpected (id INTEGER)")
+        with self.assertRaisesRegex(InvalidJob, "schema drift"):
+            c.verify_store_schema(self.store.path)
+
+    def test_store_rejects_missing_unique_constraint(self):
+        with contextlib.closing(sqlite3.connect(self.store.path)) as con, con:
+            con.execute("DROP TABLE host_requests")
+            con.execute("""CREATE TABLE host_requests (
+                id TEXT PRIMARY KEY, nonce TEXT NOT NULL,
+                comment_id INTEGER UNIQUE NOT NULL, job_id TEXT NOT NULL,
+                action TEXT NOT NULL, digest TEXT NOT NULL, received INTEGER NOT NULL)""")
+        with self.assertRaisesRegex(InvalidJob, "schema drift"):
+            c.verify_store_schema(self.store.path)
+
+    def test_checked_store_drift_denied_before_writable_initialization(self):
+        with contextlib.closing(sqlite3.connect(self.store.path)) as con, con:
+            con.execute("CREATE VIEW unexpected AS SELECT id FROM grants")
+        with patch.object(c.os, "geteuid", return_value=0), \
+             patch.object(c, "DATABASE", self.store.path), \
+             patch.object(c, "trusted_directory"), \
+             patch.object(c, "private_file"), \
+             patch.object(c, "GrantStore") as initialize:
+            with self.assertRaisesRegex(InvalidJob, "schema drift"):
+                c.checked_store()
+            initialize.assert_not_called()
 
     def test_lease_invalid_or_expired(self):
         def lease(a, b):
