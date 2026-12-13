@@ -1,0 +1,188 @@
+name: PRP observability exact artifact local registry rehearsal
+on:
+  pull_request:
+    branches:
+      - 'feat/observability-v1-consolidated-20261212'
+    paths:
+      - '.github/workflows/prp-observability-local-registry-roundtrip.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  registry-rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify retained archives and load exact accepted images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          cd "$work"
+          python3 - <<'PY'
+          import hashlib,json,os,subprocess,zipfile
+          from pathlib import Path
+          evidence=json.loads((Path(os.environ["GITHUB_WORKSPACE"])/"app/observability/integration/ci-acceptance-evidence.json").read_text())
+          assert evidence["scope"]=="CI_ONLY_NOT_DEPLOYMENT_AUTHORIZATION" and evidence["deployment_authorized"] is False
+          assert evidence["production_lock"]=="UNCHANGED"
+          artifacts=[]
+          for kind,pr,tag,result in (
+              ("grafana",556,"obs-slim-repair:ci","p1_p4"),
+              ("alertmanager",558,"obs-am-patch:ci","p3"),
+              ("alloy",562,"obs-alloy-patch:ci","p5"),
+          ):
+              a=evidence["evidence"][kind]
+              assert a["status"]=="PASS" and a["pr"]==pr and a["registry_manifest"] is None
+              artifacts.append({"name":a["artifact_name"],"artifact":a["artifact"],"run":a["run"],"head":a["head"],"checkout":a["checkout"],"size":a["artifact_size"],"zip":a["artifact_sha256"],"tar":a["image_tar_sha256"],"id":a["image_config"],"tag":tag,"result":result,"env":"OBS_"+kind.upper()+"_ID"})
+          def digest(path):
+              with path.open("rb") as f: return hashlib.file_digest(f,"sha256").hexdigest()
+          repo=os.environ["GITHUB_REPOSITORY"]
+          for a in artifacts:
+              endpoint=f"repos/{repo}/actions/artifacts/{a['artifact']}"
+              m=json.loads(subprocess.check_output(["gh","api",endpoint]))
+              assert m["id"]==a["artifact"] and m["name"]==a["name"] and not m["expired"]
+              assert m["size_in_bytes"]==a["size"] and m["digest"]=="sha256:"+a["zip"]
+              assert m["workflow_run"]["id"]==a["run"] and m["workflow_run"]["head_sha"]==a["head"]
+              z=Path("artifact.zip")
+              with z.open("wb") as f: subprocess.run(["gh","api",endpoint+"/zip"],stdout=f,check=True,timeout=240)
+              assert z.stat().st_size==a["size"] and digest(z)==a["zip"],"outer archive mismatch"
+              with zipfile.ZipFile(z) as bundle:
+                  names=bundle.namelist()
+                  for name in ("image.tar","image.sha256","acceptance.json","report.json"):
+                      assert names.count(name)==1
+                      i=bundle.getinfo(name)
+                      assert not i.is_dir() and i.file_size < (3*1024**3 if name=="image.tar" else 32*1024**2)
+                  receipt=json.loads(bundle.read("acceptance.json"))
+                  assert receipt["scope"]=="CI_ONLY" and receipt["image_config_id"]==a["id"]
+                  assert receipt["workflow_sha"]==a["checkout"],"receipt exact merge checkout mismatch"
+                  assert int(receipt["run_id"])==a["run"] and int(receipt["run_attempt"])==1
+                  assert receipt[a["result"]]=="PASS" and receipt["high_critical"]==0
+                  assert bundle.read("image.sha256").decode().split()[0]==a["tar"]
+                  report=json.loads(bundle.read("report.json"))
+                  assert report["Results"] and not any(v.get("Severity") in ("HIGH","CRITICAL") for row in report["Results"] for v in row.get("Vulnerabilities") or [])
+                  bundle.extract("image.tar",".")
+              image=Path("image.tar")
+              assert digest(image)==a["tar"],"inner image archive mismatch"
+              subprocess.run(["docker","load","-i",str(image)],check=True,timeout=240)
+              obj=json.loads(subprocess.check_output(["docker","image","inspect",a["tag"]]))[0]
+              assert obj["Id"]==a["id"] and obj["Os"]=="linux" and obj["Architecture"]=="amd64"
+              with open(os.environ["GITHUB_ENV"],"a") as f: f.write(a["env"]+"="+a["id"]+"\n")
+              print("OBS_REGISTRY_RETAINED="+a["tag"]+"|"+a["id"]+"|"+str(a["artifact"])+":PASS",flush=True)
+              image.unlink();z.unlink()
+          PY
+      - name: Roundtrip through a disposable loopback-only registry (no external publication)
+        run: |
+          set -Eeuo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          work="$RUNNER_TEMP/obs-registry-receipt"
+          mkdir -m 0700 "$work"
+          # Resolve the disposable test utility once, then run its exact digest.
+          docker pull --platform linux/amd64 registry:3
+          registry=$(docker image inspect --format '{{index .RepoDigests 0}}' registry:3)
+          test -n "$registry"
+          export OBS_LOCAL_REGISTRY_UTILITY="$registry"
+          registry_id=$(docker image inspect --format '{{.Id}}' "$registry")
+          export OBS_LOCAL_REGISTRY_CONFIG="$registry_id"
+          name="obs-registry-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          trap 'docker rm -fv "$name" >/dev/null 2>&1 || true' EXIT
+          docker run -d --name "$name" --pull never --cap-drop ALL --security-opt no-new-privileges \
+            --memory 512m --memory-swap 512m --cpus 1 --pids-limit 128 \
+            -p 127.0.0.1::5000 "$registry"
+          export OBS_LOCAL_REGISTRY_CONTAINER="$name"
+          export OBS_LOCAL_REGISTRY_PORT="$(docker port "$name" 5000/tcp | sed -n 's/^127\.0\.0\.1://p')"
+          test -n "$OBS_LOCAL_REGISTRY_PORT"
+          python3 - "$work" <<'PY'
+          import gzip,hashlib,json,os,subprocess,sys,time,urllib.request
+          from pathlib import Path
+          def run(*args):
+              return subprocess.check_output(args,text=True,timeout=300).strip()
+          def check(ok,name):
+              if not ok: raise AssertionError(name)
+              print("OBS_LOCAL_REGISTRY_CASE="+name+":PASS",flush=True)
+          def digest(data): return "sha256:"+hashlib.sha256(data).hexdigest()
+          port=int(os.environ["OBS_LOCAL_REGISTRY_PORT"])
+          assert 1<=port<=65535
+          host=f"127.0.0.1:{port}"
+          base="http://"+host
+          container=json.loads(run("docker","inspect",os.environ["OBS_LOCAL_REGISTRY_CONTAINER"]))[0]
+          check(container["Image"]==os.environ["OBS_LOCAL_REGISTRY_CONFIG"],"registry-utility-exact-config")
+          check(container["HostConfig"]["PortBindings"]=={"5000/tcp":[{"HostIp":"127.0.0.1","HostPort":str(port)}]} or
+                container["NetworkSettings"]["Ports"]=={"5000/tcp":[{"HostIp":"127.0.0.1","HostPort":str(port)}]},"only-loopback-published")
+          check(not any(m["Type"]=="bind" for m in container["Mounts"]),"no-host-bind-or-socket")
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): raise RuntimeError("unexpected registry redirect")
+          opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
+          def get(path,headers=None):
+              assert path.startswith("/v2/")
+              return opener.open(urllib.request.Request(base+path,headers=headers or {}),timeout=60)
+          for attempt in range(60):
+              try:
+                  with get("/v2/") as response:
+                      if response.status==200: break
+              except OSError: time.sleep(1)
+          else: raise AssertionError("registry readiness")
+          evidence=json.loads((Path(os.environ["GITHUB_WORKSPACE"])/"app/observability/integration/ci-acceptance-evidence.json").read_text())
+          out={}
+          for kind,tag in (("grafana","obs-slim-repair:ci"),("alertmanager","obs-am-patch:ci"),("alloy","obs-alloy-patch:ci")):
+              a=evidence["evidence"][kind]
+              ident=a["image_config"]
+              original=json.loads(run("docker","image","inspect",tag))[0]
+              check(original["Id"]==ident and original["Os"]=="linux" and original["Architecture"]=="amd64",kind+"-accepted-local-image")
+              repo="rehearsal/"+kind
+              local=host+"/"+repo+":retained"
+              run("docker","tag",tag,local)
+              run("docker","push",local)
+              accept={"Accept":"application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json"}
+              with get(f"/v2/{repo}/manifests/retained",accept) as response:
+                  raw=response.read(4*1024*1024); advertised=response.headers["Docker-Content-Digest"]
+              manifest=digest(raw)
+              check(manifest==advertised,kind+"-manifest-digest")
+              with get(f"/v2/{repo}/manifests/{manifest}",accept) as response:
+                  check(response.read(4*1024*1024)==raw,kind+"-immutable-manifest")
+              m=json.loads(raw)
+              check(m["schemaVersion"]==2 and m["config"]["digest"]==ident,kind+"-manifest-config-identity")
+              with get(f"/v2/{repo}/blobs/{ident}") as response: config=response.read(4*1024*1024)
+              check(digest(config)==ident and len(config)==m["config"]["size"],kind+"-config-byte-integrity")
+              diffids=json.loads(config)["rootfs"]["diff_ids"]
+              check(diffids==original["RootFS"]["Layers"] and len(diffids)==len(m["layers"]),kind+"-rootfs-order")
+              for layer,diffid in zip(m["layers"],diffids):
+                  d=layer["digest"]; assert d.startswith("sha256:") and len(d)==71
+                  with get(f"/v2/{repo}/blobs/{d}") as response:
+                      # Stream compressed bytes to a disposable file and check exact byte length/hash.
+                      p=Path(sys.argv[1])/"layer.tmp"
+                      h=hashlib.sha256();size=0
+                      with p.open("wb") as f:
+                          while chunk:=response.read(1024*1024):
+                              h.update(chunk);size+=len(chunk);f.write(chunk)
+                      check("sha256:"+h.hexdigest()==d and size==layer["size"],kind+"-compressed-layer-"+d[7:19])
+                      if layer["mediaType"].endswith(("+gzip",".gzip")):
+                          with gzip.open(p,"rb") as f: actual="sha256:"+hashlib.file_digest(f,"sha256").hexdigest()
+                      elif layer["mediaType"].endswith(".tar"):
+                          with p.open("rb") as f: actual="sha256:"+hashlib.file_digest(f,"sha256").hexdigest()
+                      else: raise AssertionError("unexpected layer media type: "+layer["mediaType"])
+                      check(actual==diffid,kind+"-uncompressed-layer-"+d[7:19])
+                      p.unlink()
+              run("docker","image","rm",local,tag)
+              by_digest=host+"/"+repo+"@"+manifest
+              run("docker","pull","--platform","linux/amd64",by_digest)
+              reloaded=json.loads(run("docker","image","inspect",by_digest))[0]
+              check(reloaded["Id"]==ident and reloaded["RootFS"]["Layers"]==diffids and by_digest in reloaded["RepoDigests"],kind+"-digest-pull-exact")
+              out[kind]={"artifact":a["artifact"],"source_tar_sha256":a["image_tar_sha256"],"config":ident,"local_manifest":manifest,"manifest_media_type":m["mediaType"],"layers":m["layers"],"rootfs_diff_ids":diffids,"registry_image":None,"publication_authorized":False}
+          receipt={"scope":"LOOPBACK_REGISTRY_REHEARSAL_ONLY","workflow_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"utility":os.environ["OBS_LOCAL_REGISTRY_UTILITY"],"utility_config":os.environ["OBS_LOCAL_REGISTRY_CONFIG"],"production_lock":"UNCHANGED","deployment_authorized":False,"components":out}
+          (Path(sys.argv[1])/"receipt.json").write_text(json.dumps(receipt,indent=2)+"\n")
+          print("OBS_LOCAL_REGISTRY_ROUNDTRIP=PASS; THREE_EXACT_ARTIFACTS; NO_EXTERNAL_PUSH",flush=True)
+          PY
+      - name: Retain local registry verification receipt only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: obs-local-registry-receipt-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/obs-registry-receipt/receipt.json
+          if-no-files-found: error
+          retention-days: 14
