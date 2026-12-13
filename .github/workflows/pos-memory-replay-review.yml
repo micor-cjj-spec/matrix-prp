@@ -1,0 +1,103 @@
+name: POS ordinary memory RR review (disposable only)
+
+on:
+  push:
+    branches: [review/pos-memory-replay-20261213]
+    paths:
+      - '.github/workflows/pos-memory-replay-review.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  memory-replay-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root-password
+          MYSQL_DATABASE: matrix_prp
+          MYSQL_USER: matrix_prp
+          MYSQL_PASSWORD: ci-app-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: app/backend/pom.xml
+      - name: Prepare pinned official Maven 3.9.16 (disposable CI only)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          bash -n app/deploy/mcp-staging/ci_prepare_maven_3916.sh
+          bash app/deploy/mcp-staging/ci_prepare_maven_3916.sh
+      - name: Apply video schema to real MySQL
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y default-mysql-client
+          for schema in app/docker/mysql/init/*.sql; do
+            MYSQL_PWD=ci-app-password mysql --default-character-set=utf8mb4 -h 127.0.0.1 -u matrix_prp matrix_prp < "$schema"
+          done
+          # Keep integration DB aligned with all immutable migrations after the historical V1-V7 bootstrap.
+          for schema in $(find app/backend/src/main/resources/db/migration -name 'V*__*.sql' | sort -V); do
+            version=$(basename "$schema" | sed -E 's/V([0-9]+)__.*/\1/')
+            if [ "$version" -gt 7 ]; then
+              MYSQL_PWD=ci-app-password mysql --default-character-set=utf8mb4 -h 127.0.0.1 -u matrix_prp matrix_prp < "$schema"
+            fi
+          done
+      - name: Reproduce original same-key memory race and validate fixed source
+        working-directory: app/backend
+        env:
+          MATRIX_PRP_DB_PASSWORD: ci-app-password
+          PRP_P35_DISPOSABLE_MYSQL: '1'
+          MATRIX_PRP_BOOTSTRAP_USERNAME: video_admin
+          MATRIX_PRP_BOOTSTRAP_PASSWORD: video-test-admin-password-2026
+          MATRIX_PRP_JWT_SECRET: ci-integration-only-secret-key-at-least-32-bytes
+          MATRIX_PRP_VIDEO_ROOT: ${{ runner.temp }}/prp-video-it
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          source_file=src/main/java/com/matrix/prp/memory/PersonalMemoryService.java
+          test_file=src/test/java/com/matrix/prp/PersonalOsAiConcurrencyDatabaseIT.java
+          test "$(git hash-object "$source_file")" = 2848053a02a1fa0e08cf4163ad4bfebfd7505c4b
+          test "$(git hash-object "$test_file")" = b309ee124e46a28f65b8929def64a5d83c7e2ac7
+          git show 7b600684134f1f10eaed1d0f41d319972c00ffb3:app/backend/"$source_file" > "$RUNNER_TEMP/original-memory.java"
+          test "$(git hash-object "$RUNNER_TEMP/original-memory.java")" = ab8937b7ee07d51f33945ddd5b13d21c41f712fc
+          cp "$source_file" "$RUNNER_TEMP/fixed-memory.java"
+          trap 'cp "$RUNNER_TEMP/fixed-memory.java" "$source_file"' EXIT
+          cp "$RUNNER_TEMP/original-memory.java" "$source_file"
+          mvn="$RUNNER_TEMP/apache-maven-3.9.16/bin/mvn"
+          report=target/surefire-reports/TEST-com.matrix.prp.PersonalOsAiConcurrencyDatabaseIT.xml
+          rm -f "$report"
+          if "$mvn" -B -Dtest=PersonalOsAiConcurrencyDatabaseIT#concurrentOrdinaryMemoryRetriesReturnWinnerOrPayloadConflict test; then
+            echo 'BASELINE_UNEXPECTED_PASS'
+            exit 1
+          fi
+          python3 - "$report" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          suite = ET.parse(sys.argv[1]).getroot()
+          cases = suite.findall("testcase")
+          assert len(cases) == 1
+          assert cases[0].attrib["name"] == "concurrentOrdinaryMemoryRetriesReturnWinnerOrPayloadConflict"
+          failures = [*cases[0].findall("failure"), *cases[0].findall("error")]
+          assert len(failures) == 1
+          text = (failures[0].text or "") + str(failures[0].attrib)
+          assert "DuplicateKeyException" in text or "DataIntegrityViolationException" in text, "unexpected baseline failure"
+          print("BASELINE_SAME_KEY_REPLAY_DEFECT_REPRODUCED=YES")
+          PY
+          cp "$RUNNER_TEMP/fixed-memory.java" "$source_file"
+          git diff --exit-code -- "$source_file" "$test_file"
+          "$mvn" -B -Dtest=PersonalOsAiConcurrencyDatabaseIT test
+          echo 'FIXED_PERSONAL_OS_CONCURRENCY_REGRESSION=PASS'
