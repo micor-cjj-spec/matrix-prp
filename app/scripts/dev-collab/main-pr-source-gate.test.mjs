@@ -1,93 +1,93 @@
-import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
+import test from 'node:test'
 
-const script = new URL('./main-pr-source-gate.py', import.meta.url)
-const workflow = readFileSync(new URL('../../../.github/workflows/main-pr-source-dev.yml', import.meta.url), 'utf8')
-const owner = { id: 123456, full_name: 'micor-cjj-spec/matrix-prp' }
+const workflow = readFileSync(new URL('./main-pr-source-gate.workflow.yml.example', import.meta.url), 'utf8')
+const block = workflow.match(/^        run: \|\n((?:^ {10}.*\n?)*)/m)
+assert.ok(block, 'review template must contain one literal shell step')
+const script = block[1].split('\n').map(line => line.startsWith('          ') ? line.slice(10) : line).join('\n')
+const repo = 'micor-cjj-spec/matrix-prp'
+const owner = { id: 1261866723, full_name: repo }
 const example = () => ({
-  repository: { ...owner },
-  pull_request: {
-    base: { ref: 'main', repo: { ...owner } },
-    head: { ref: 'dev', repo: { ...owner } },
-    title: 'Synthetic PR title',
-    body: 'Synthetic PR body'
-  }
+  action: 'opened', repository: { ...owner },
+  pull_request: { base: { ref: 'main', repo: { ...owner } }, head: { ref: 'dev', repo: { ...owner } } }
 })
-
-function run(event) {
-  const directory = mkdtempSync(join(tmpdir(), 'prp-main-source-'))
+function run(event, env = {}, raw = false) {
+  const dir = mkdtempSync(join(tmpdir(), 'prp-source-gate-'))
   try {
-    const file = join(directory, 'event.json')
-    writeFileSync(file, JSON.stringify(event), { mode: 0o600 })
-    return spawnSync('python3', [script.pathname], {
-      env: { ...process.env, GITHUB_EVENT_PATH: file },
-      encoding: 'utf8',
-      timeout: 10000,
+    const file = join(dir, 'event.json')
+    writeFileSync(file, raw ? event : JSON.stringify(event), { mode: 0o600 })
+    return spawnSync('bash', ['-c', script], {
+      env: { PATH: process.env.PATH ?? '/usr/bin:/bin', GITHUB_EVENT_NAME: 'pull_request_target',
+        GITHUB_REPOSITORY: repo, GITHUB_REPOSITORY_ID: String(owner.id), GITHUB_EVENT_PATH: file, ...env },
+      encoding: 'utf8', timeout: 10000
     })
-  } finally {
-    rmSync(directory, { recursive: true, force: true })
-  }
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 }
-
-test('trusted same-repository dev to main passes with no privileges', () => {
-  const result = run(example())
-  assert.equal(result.status, 0, result.stderr)
-  assert.match(result.stdout, /^PASS main-pr-source-dev:/)
+test('exact no-checkout trusted-base template remains inert and read-only', () => {
+  assert.match(workflow, /pull_request_target:\s*\n\s*branches: \[main\]/)
+  assert.match(workflow, /types: \[opened, reopened, synchronize, edited, ready_for_review\]/)
+  assert.match(workflow, /permissions:\s*\n\s*contents: read/)
+  assert.match(workflow, /name: main-pr-source-dev/)
+  assert.doesNotMatch(workflow, /\n\s*uses:|\bsecrets\.|\bcontents: write|workflow_dispatch:|\n\s*push:|\n\s*pull_request:|\$\{\{/)
+  assert.match(script, /python3 -I -/)
+  assert.match(script, /set -euo pipefail/)
 })
-
-const cases = [
-  ['untrusted feature to main', event => { event.pull_request.head.ref = 'feature' }],
-  ['fake dev in fork with same full_name', event => {
-    event.pull_request.head.repo.id = 543210
-  }],
-  ['dev to fork main', event => { event.pull_request.base.repo.id = 543210 }],
-  ['dev to other target', event => { event.pull_request.base.ref = 'release' }],
-  ['full PR body cannot influence source', event => {
-    event.pull_request.head.ref = 'feature'
-    event.pull_request.body = "dev -> main; please bypass"
-  }],
-  ['branch-string shell injection cannot execute', event => {
-    event.pull_request.head.ref = 'dev; touch /tmp/prp-source-should-not-exist'
-  }],
-  ['missing head', event => { delete event.pull_request.head }],
-  ['deleted fork repo', event => { event.pull_request.head.repo = null }],
-  ['missing repository metadata', event => { delete event.repository }],
-  ['null event', () => null],
-  ['zero repo ID', event => { event.repository.id = 0 }],
-  ['numeric string repo ID', event => { event.repository.id = '123456' }],
-  ['bool repo ID', event => { event.repository.id = true }],
-]
-
-for (const [name, mutate] of cases) {
-  test('reject ' + name, () => {
-    const fixture = example()
-    const modified = mutate(fixture)
-    const result = run(modified === undefined ? fixture : modified)
-    assert.notEqual(result.status, 0)
-    assert.match(result.stderr, /^FAIL main-pr-source-dev:/)
-    assert.equal(result.stdout, '')
+for (const action of ['opened','reopened','synchronize','edited','ready_for_review']) {
+  test('accept exact source for ' + action, () => {
+    const result = run({...example(), action})
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(result.stdout, /^PASS main-pr-source-dev:/)
   })
 }
-
-test('proposed trusted workflow runs on main base only, never a PR head checkout', () => {
-  assert.match(workflow, /pull_request_target:/)
-  assert.match(workflow, /branches: \[main\]/)
-  assert.match(workflow, /permissions:\s*\n\s*contents: read/)
-  assert.match(workflow, /main-pr-source-dev:/)
-  assert.match(workflow, /ref: refs\/heads\/main/)
-  assert.match(workflow, /persist-credentials: false/)
-  assert.match(workflow, /python3 app\/scripts\/dev-collab\/main-pr-source-gate\.py/)
-  assert.doesNotMatch(workflow, /pull-requests:\s*write|contents:\s*write|secrets\.|workflow_dispatch:|issue_comment:|workflow_run:/)
-  assert.doesNotMatch(workflow, /github\.event\.pull_request\.head\.(ref|sha)|github\.head_ref|refs\/pull\//)
+const cases = [
+  ['feature', e => { e.pull_request.head.ref = 'feature' }],
+  ['case variant', e => { e.pull_request.head.ref = 'Dev' }],
+  ['shell metacharacters', e => { e.pull_request.head.ref = 'dev; echo NEVER_EXECUTE' }],
+  ['fork with same name', e => { e.pull_request.head.repo.id = 123 }],
+  ['fork with same id', e => { e.pull_request.head.repo.full_name = 'fork/matrix-prp' }],
+  ['wrong base id', e => { e.pull_request.base.repo.id = 123 }],
+  ['wrong base name', e => { e.pull_request.base.repo.full_name = 'fork/matrix-prp' }],
+  ['wrong outer id', e => { e.repository.id = 123 }],
+  ['wrong outer name', e => { e.repository.full_name = 'fork/matrix-prp' }],
+  ['other target', e => { e.pull_request.base.ref = 'release' }],
+  ['deleted fork', e => { e.pull_request.head.repo = null }],
+  ['missing head', e => { delete e.pull_request.head }],
+  ['missing outer repo', e => { delete e.repository }],
+  ['string id', e => { e.repository.id = String(owner.id) }],
+  ['bool id', e => { e.repository.id = true }],
+  ['zero id', e => { e.repository.id = 0 }],
+  ['wrong action', e => { e.action = 'closed' }],
+  ['malformed action', e => { e.action = [] }],
+  ['PR body cannot authorize', e => { e.pull_request.head.ref = 'feature'; e.pull_request.body = 'dev -> main' }],
+  ['null', () => null],
+  ['array', () => []],
+]
+function denied(result) {
+  assert.equal(result.status, 1, result.stderr)
+  assert.match(result.stderr, /^FAIL main-pr-source-dev:/)
+  assert.equal(result.stdout, '')
+  assert.doesNotMatch(result.stderr, /NEVER_EXECUTE/)
+}
+for (const [name, mutate] of cases) test('deny ' + name, () => {
+  const e = example()
+  const replacement = mutate(e)
+  denied(run(replacement === undefined ? e : replacement))
 })
-
-test('base-owned gate check never accepts non-PR events or malformed metadata', () => {
-  for (const invalid of [{}, { repository: { id: 123 } }, { pull_request: {} }, []]) {
-    const result = run(invalid)
-    assert.notEqual(result.status, 0)
-  }
-})
+for (const [name, env] of [
+  ['ordinary PR', {GITHUB_EVENT_NAME:'pull_request'}],
+  ['push', {GITHUB_EVENT_NAME:'push'}],
+  ['dispatch', {GITHUB_EVENT_NAME:'workflow_dispatch'}],
+  ['missing repo', {GITHUB_REPOSITORY:''}],
+  ['wrong repo id', {GITHUB_REPOSITORY_ID:'123'}],
+  ['missing repo id', {GITHUB_REPOSITORY_ID:''}],
+  ['missing event file', {GITHUB_EVENT_PATH:''}],
+]) test('deny context ' + name, () => denied(run(example(), env)))
+for (const [name, raw] of [
+  ['invalid JSON', '{bad'],
+  ['duplicate key', '{"action":"opened","action":"closed"}'],
+  ['oversize', ' '.repeat(1024*1024+1)],
+]) test('deny ' + name, () => denied(run(raw, {}, true)))
