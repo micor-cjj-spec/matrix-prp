@@ -1,0 +1,11 @@
+# T-LR multi-transaction review evidence (not live authority)
+
+Extends the earlier pure oracle and single-transaction fixture without changing either. Uses disposable SQLite and synthetic HMAC role keys, not production keys, a trusted clock or an authenticated event source. No host operations.
+
+Local run: python3 tlr_multitx_fixture.py => 10/10 PASS. Independently repeated the two-thread commit/watchdog test 20 times => 20/20 PASS; each iteration uses separate SQLite connections and one concurrent commit/rollback attempt, one winner and one stale rejection. Not a proof for all interleavings. Source SHA256 0643bb06152ebcb6232b8c5dafff956a0b9ac16f9faa1b6903b8ae977f636617; Git blob 877451a08bc1e0a614be2f42fe4ce03da5d1155c.
+
+Coverage: cross-transaction nonce and event ID rejection, exact predecessor receipt, R03 rollback leaves R02 committed, no route compensation after committed stop, no new R03 after any compensation attempt, persisted IN_FLIGHT state across DB reopen and incident fail-closed, lock-scoped deadline, revoked signer/tamper rejection, strict input type/role, concurrent commit/watchdog arbitration. The extra compensation constraint intentionally errs toward no retry for a one-shot operation.
+
+Limitations: one fixed synthetic target per R02/R03/COMP, mock key registry and clock, synthetic evidence strings, no trusted live key rotation or signed external evidence, no actual recovery execution/reboot/power-loss proof, no immutable external journal anchor, no real execution lock or resource admission. DB close/reopen is not a real crash recovery test; ledger hash is not an authenticated receipt, and the test does not reconcile external state. Signatures and state are controlled by the fixture. The role revocation set is a static fixture input, not revocation propagation. A live design must atomically validate an authenticated key registry and actual evidence at admission/transition, persist full signed envelopes and verified evidence, verify anchored history and storage identity, and reconcile real side effects with an independent watchdog and separately reviewed policy. No installation, adoption, T/P/D authorization, actual OAuth or production changes.
+
+#501 remains blocked by POS-SR-01; #563 stays frozen pending the serial integration window. Preserve original B2/S6 and all existing app/grant relationships.
