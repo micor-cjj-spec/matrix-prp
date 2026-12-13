@@ -121,7 +121,7 @@ jobs:
                       clean(ctx,calls,nav,unexpected); mark(engine,"anonymous-direct-denied")
                       ctx,page,calls,nav,unexpected,state=scenario("ordinary")
                       page.goto(base+"/me")
-                      expect(page.get_by_text("个人用户",exact=True)).to_be_visible()
+                      expect(page.locator(".prp-profile-role")).to_have_text("个人用户")
                       expect(page.get_by_role("link",name="统一监控与运维")).to_have_count(0)
                       page.goto(base+"/me/observability")
                       expect(page).to_have_url(base+"/me")
