@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Real disposable Keycloak/PostgreSQL recovery witness for #552, CI ONLY.
 No live Realm, actual ChatGPT, real owner, host, approval or route access.
-Stop the sole source application before reading non-MVCC sequences; the
-dedicated service and databases are destroyed by the hosted runner.
+Keep the disposable source online through snapshot and restore; reject all
+non-MVCC sequences. Dedicated databases are destroyed by the hosted runner.
 """
 import json
 import os
@@ -140,27 +140,27 @@ def main():
             active=True
             start(SOURCE,network,realm)
             before=read_realm()
-            stop()
-            active=False
-            # Source app is absent; fixed CI service is the only DB server.
-            # Confirm no other sessions for this source database.
-            sessions=psql("postgres","SELECT count(*) FROM pg_stat_activity "
-                          "WHERE datname='"+SOURCE+"';").strip()
-            require(sessions==b"0","SOURCE_NOT_QUIESCENT")
+            # Source fixture remains online through snapshot and restore.
+            require(psql("postgres","SHOW server_version_num;").strip()==b"170006","PG_VERSION")
+            require(docker("inspect","-f","{{.State.Running}}",NAME)=="true","SOURCE_RUNNING")
             dump=Path(work)/"snapshot.dump"
             with snapshot(SOURCE) as (s,token):
-                original=inventory(s,quiescent_sequences=True)
-                require(sum(v[0]!="sequence" for v in original.values())>=50,
-                        "NOT_REAL_KEYCLOAK_SCHEMA")
+                original=inventory(s)
+                require(len(original)==101,"KEYCLOAK_CATALOG_MISMATCH")
                 with dump.open("wb") as f:
                     run("pg_dump","-U","postgres","-d",SOURCE,"-Fc",
                         "--snapshot="+token,stdout=f)
-                require_match(original,inventory(s,quiescent_sequences=True))
+                require_match(original,inventory(s))
             require(0<dump.stat().st_size<64*1024*1024,"DUMP_BOUND")
             run("pg_restore","-U","postgres","-d",RESTORED,"--exit-on-error",
                 data=dump.read_bytes())
             with snapshot(RESTORED) as (s,_):
-                require_match(original,inventory(s,quiescent_sequences=True))
+                require_match(original,inventory(s))
+            require(docker("inspect","-f","{{.State.Running}}",NAME)=="true","SOURCE_RUNNING_AFTER_RESTORE")
+            require(request("/realms/"+REALM+"/.well-known/openid-configuration")["issuer"]==BASE+"/realms/"+REALM,"SOURCE_DISCOVERY_AFTER_RESTORE")
+            print("MCP552_SOURCE_ONLINE_THROUGH_RESTORE=PASS")
+            stop()
+            active=False
             active=True
             start(RESTORED,network)
             after=read_realm()

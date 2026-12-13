@@ -1,7 +1,7 @@
-name: MCP552 disposable snapshot evidence
+name: MCP552 PG17 online review
 on:
   push:
-    branches: [review/mcp552-snapshot-evidence-20261213]
+    branches: [review/mcp552-pg17-online-20261213]
     paths:
       - 'app/deploy/mcp-oauth/ci_mcp552_snapshot_recovery.py'
       - 'app/deploy/mcp-oauth/ci_mcp552_keycloak_recovery.py'
@@ -14,7 +14,7 @@ jobs:
     timeout-minutes: 8
     services:
       pg:
-        image: postgres:16
+        image: postgres:17.6-alpine
         env:
           POSTGRES_PASSWORD: disposable-ci-fixture
         options: >-
@@ -36,7 +36,7 @@ jobs:
     timeout-minutes: 16
     services:
       pg:
-        image: postgres:16
+        image: postgres:17.6-alpine
         env:
           POSTGRES_PASSWORD: disposable-ci-fixture
         options: >-
