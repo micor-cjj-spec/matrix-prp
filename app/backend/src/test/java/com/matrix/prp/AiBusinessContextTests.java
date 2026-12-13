@@ -32,7 +32,12 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
-@SpringBootTest
+// The real settings resolver now validates the reviewed server credential before admission.
+// Only a synthetic non-secret value is provided; the native client remains mocked.
+@SpringBootTest(properties = {
+    "matrix-prp.ai.deepseek.api-key=synthetic-context-test-key",
+    "matrix-prp.ai.spring-ai.enabled=false"
+})
 @AutoConfigureMockMvc(print = org.springframework.boot.test.autoconfigure.web.servlet.MockMvcPrint.NONE)
 @ActiveProfiles("test")
 class AiBusinessContextTests {
