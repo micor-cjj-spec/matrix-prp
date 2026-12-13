@@ -1,5 +1,8 @@
 # PRP：ChatGPT 对话批准后的加密 Shell 通道 V1
 
+> **2026-12-13 范围更新：** 本文为 V1 历史验收及撤销手册，不是当前 V1.1 操作授权。#506 已记录独立的实际 Debian 主机隔离 fixture 3/3 验收及 GitHub 只读获取证据；不代表 live admission、回执传输或通用执行已启用。后续通信与权限按 [#506 当前边界](https://github.com/micor-cjj-spec/matrix-prp/issues/506#issuecomment-7664811426) 和 [待批准的一次性验收](https://github.com/micor-cjj-spec/matrix-prp/issues/506#issuecomment-7664849775) 单独管理。V1 关闭证据仅指 2026-11-22 的当次核验，并非今天主机实时状态。本文不启用任何执行窗口。
+
+
 > **状态（2026-11-22）：技术端到端验收通过；执行通道默认关闭；生产业务应用发布仍受控。**
 >
 > 这一状态并不意味着 ChatGPT 获得永久远程执行权限。每次新命令都须由用户明确批准；开启服务器执行窗口还需要独立、限时的 root 侧授权。

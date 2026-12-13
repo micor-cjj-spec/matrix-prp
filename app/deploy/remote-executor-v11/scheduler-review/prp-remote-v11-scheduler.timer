@@ -1,0 +1,11 @@
+[Unit]
+Description=PRP V1.1 sandbox scheduler timer
+
+[Timer]
+OnActiveSec=15s
+OnUnitInactiveSec=15s
+AccuracySec=1s
+Unit=prp-remote-v11-scheduler.service
+
+[Install]
+WantedBy=timers.target
