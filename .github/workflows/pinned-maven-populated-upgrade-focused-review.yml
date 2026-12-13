@@ -1,0 +1,12 @@
+name: Pinned Maven populated upgrade focused review (CI only)
+on:
+  push:
+    branches: [review/cicd-v2-receipt-replay-20261213]
+    paths:
+      - '.github/workflows/mcp-populated-v24-upgrade-review.yml'
+      - '.github/workflows/pinned-maven-populated-upgrade-focused-review.yml'
+permissions:
+  contents: read
+jobs:
+  populated-upgrade:
+    uses: ./.github/workflows/mcp-populated-v24-upgrade-review.yml
