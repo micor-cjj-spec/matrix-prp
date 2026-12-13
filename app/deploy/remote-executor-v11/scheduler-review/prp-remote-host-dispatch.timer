@@ -1,0 +1,11 @@
+[Unit]
+Description=PRP host task fixed-operation dispatch timer (review only)
+
+[Timer]
+OnActiveSec=15s
+OnUnitInactiveSec=15s
+AccuracySec=1s
+Unit=prp-remote-host-dispatch.service
+
+[Install]
+WantedBy=timers.target

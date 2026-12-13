@@ -1,6 +1,9 @@
 # PRP ChatGPT 固定只读运维 V2：最小设计（评审稿）
 
-> **状态：仅设计 / 尚未开发 / 尚未部署 / 尚未授权。** 对应 [Issue #309](https://github.com/micor-cjj-spec/matrix-prp/issues/309)。
+> **2026-12-13 范围更新：** 以下是 2026-11-22 的最小设计与威胁模型历史稿，不是现行实施规范。原“尚未开发”仅描述当时。#309/#450 已完成 [#543 离线综合候选验收](https://github.com/micor-cjj-spec/matrix-prp/issues/309#issuecomment-7656150705)，21 个工作流与完整 CI 34/34 通过；#414 仍保留旧 V2 离线回放方案，#424/#443 是比较候选，#515 独立安全门禁尚未完成。实际 OAuth/Tunnel、主机激活和真实生产验收仍 NO-GO。执行能力由 #506 独立负责，其 [实际隔离 fixture](https://github.com/micor-cjj-spec/matrix-prp/issues/506#issuecomment-7664784218) 不是已启用通道。不得依据本文另建执行器、安装 SSH、扩大权限或将历史协议视为现行 API。保留原始设计用于审计与差异核对。
+
+
+> **历史设计状态（2026-11-22）：当时仅设计 / 尚未开发 / 尚未部署 / 尚未授权。** 对应 [Issue #309](https://github.com/micor-cjj-spec/matrix-prp/issues/309)。
 >
 > V1 单次加密 Shell 端到端验收已成功（[Actions 44990969307](https://github.com/micor-cjj-spec/matrix-prp/actions/runs/44990969307)），但其通用 Bash 通道在验收后已恢复**双重默认关闭**。V2 的目标不是把 V1 永久打开，而是让少量固定只读查询在 ChatGPT 对话里完成。
 
@@ -94,7 +97,7 @@
 
 ## 7. 执行顺序与验收门禁
 
-**阶段 A — 评审（当前允许）**
+**阶段 A — 历史设计评审（非当前授权）**
 
 1. 本文在 Draft PR 评审；与 V1 技术说明核对边界，并确认为什么 CI 直读不需要任何主机通道。
 2. 依据已核实的 `/api/health` 与 `/api/health/runtime` 源码，分别定义 liveness 和 readiness，不得误将硬编码 `UP` 作为端到端可用性；确认公网/本地路由与过滤前均返回 `unknown`。

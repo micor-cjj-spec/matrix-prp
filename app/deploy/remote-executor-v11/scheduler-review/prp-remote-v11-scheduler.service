@@ -1,0 +1,13 @@
+[Unit]
+Description=PRP V1.1 default-off sandbox scheduler
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+NoNewPrivileges=yes
+TimeoutStartSec=300
+TimeoutStopSec=10
+KillMode=control-group
+ExecStart=/usr/bin/python3 -I -B /usr/local/libexec/prp-rex-v11-scheduler.py
