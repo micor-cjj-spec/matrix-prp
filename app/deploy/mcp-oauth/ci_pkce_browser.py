@@ -8,6 +8,8 @@ content and user data are NEVER written to stdout or logs.
 """
 import base64
 import hashlib
+import socket
+from http.client import HTTPSConnection
 from html.parser import HTMLParser
 from http.cookiejar import CookieJar
 import json
@@ -47,6 +49,31 @@ class SafeRedirect(HTTPRedirectHandler):
                 or target.port is not None):
             raise RuntimeError("OAuth attempted an unexpected cross-origin redirect")
         return super().redirect_request(request, fp, code, msg, headers, url)
+
+
+class LoopbackHTTPSConnection(HTTPSConnection):
+    """CI-only direct IPv4 transport, retaining original TLS SNI/hostname checks.
+
+    The disposable Nginx listener is bound to 127.0.0.1:443. Some runner
+    environments resolve .localhost names to IPv6, or lack consistent DNS
+    treatment. Never attempt off-runner network connections from this driver.
+    """
+    def connect(self):
+        if (self.host not in {"auth-e2e.localhost", "prp-e2e.localhost"}
+                or self.port != 443 or self._tunnel_host):
+            raise OSError("Unapproved disposable OAuth HTTPS destination")
+        raw = socket.create_connection(("127.0.0.1", 443), self.timeout,
+                                       self.source_address)
+        try:
+            self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
+        except Exception:
+            raw.close()
+            raise
+
+
+class LoopbackHTTPSHandler(HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(LoopbackHTTPSConnection, req, context=self._context)
 
 
 class Forms(HTMLParser):
@@ -113,20 +140,38 @@ def json_response(response, stage):
 
 def wait_ready(opener, url, max_seconds=150):
     until = time.monotonic() + max_seconds
-    last_status = "unreachable"
+    attempts = 0
+    last_http_status = "none"
+    last_error_type = "none"
     while time.monotonic() < until:
+        attempts += 1
         try:
             status = request(opener, url)[0]
+            last_http_status = str(status)
+            last_error_type = "none"
             if status == 200:
                 return
-            last_status = str(status)
-        except (OSError, ValueError, ssl.SSLError):
-            last_status = "unreachable"
+        except (OSError, ValueError, ssl.SSLError) as error:
+            # Diagnostic data is deliberately restricted to the exception class.
+            # Never log exception text, response bodies, URLs or credentials.
+            reason = getattr(error, "reason", error)
+            # URLError wraps the underlying OS/DNS/TLS exception. Keep just
+            # its class and numeric errno, never the raw exception message.
+            last_error_type = type(error).__name__ + ":" + type(reason).__name__
+            reason_errno = getattr(reason, "errno", None)
+            if isinstance(reason_errno, int):
+                last_error_type += ":" + str(reason_errno)
+            verify_code = getattr(reason, "verify_code", None)
+            if isinstance(verify_code, int):
+                # OpenSSL X509_V_ERR_* numeric code only, never certificate text.
+                last_error_type += ":x509=" + str(verify_code)
         time.sleep(3)
-    # Never print URLs or response bodies: they may contain auth material.
-    component = "Keycloak" if "auth-" in url else "PRP"
-    raise RuntimeError("Temporary environment not healthy: " + component
-                       + " (last HTTP status: " + last_status + ")")
+    stage = "Keycloak" if "auth-" in url else "PRP"
+    print("E2E_DIAG_PYTHON_READY stage=" + stage
+          + " attempts=" + str(attempts)
+          + " last_http=" + last_http_status
+          + " last_error_type=" + last_error_type, file=sys.stderr)
+    raise RuntimeError("Temporary environment not healthy: " + stage)
 
 
 def add_user(opener, admin_password, username, password):
@@ -411,12 +456,12 @@ def main():
         raise RuntimeError("This test requires an isolated GitHub Actions runner")
     ca = os.environ["MCP_E2E_CA_CERT"]
     context = ssl.create_default_context(cafile=ca)
-    # All target services in this synthetic E2E are bound to disposable local
-    # hosts. Python urllib otherwise inherits HTTP(S)_PROXY from hosted runners
-    # (unlike the explicit curl --noproxy health probe), making local services
-    # appear unreachable even when both direct and Nginx OIDC discovery are 200.
-    # Explicit no-proxy prevents token/cookie requests leaving this runner.
-    opener = build_opener(ProxyHandler({}), HTTPSHandler(context=context),
+    # Authenticate against the actual HTTPS staging-style proxy and retain
+    # browser cookies for the Keycloak login/consent pages.
+    # All E2E URLs use synthetic *.localhost or 127.0.0.1 addresses.
+    # Explicitly bypass runner-provided HTTP(S) proxies for the disposable
+    # loopback stack; retain the exact CA and HTTPS certificate validation.
+    opener = build_opener(ProxyHandler({}), LoopbackHTTPSHandler(context=context),
                           HTTPCookieProcessor(CookieJar()), SafeRedirect())
     admin_pass = os.environ["MCP_E2E_KC_ADMIN_PASSWORD"]
     user_password = os.environ["MCP_E2E_KC_USER_PASSWORD"]

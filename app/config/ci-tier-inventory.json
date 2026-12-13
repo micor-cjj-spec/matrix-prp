@@ -50,7 +50,7 @@
     }
   },
   "matrix_jobs": {
-    "mcp-real-pkce-e2e": 2,
+    "mcp-real-pkce-e2e": 3,
     "mcp-integrated-oauth-keycloak": 2
   },
   "required_status_contexts": [

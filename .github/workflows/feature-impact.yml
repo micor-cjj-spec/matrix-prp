@@ -2,13 +2,12 @@ name: Feature Impact Report
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, dev, 'integrate/**']
 
 permissions:
   contents: read
 
-# An updated PR supersedes stale impact reports. The stable impact-report
-# job name is preserved for the protect-main required status check.
+# Supersede older impact reports only for the same PR.
 concurrency:
   group: prp-impact-${{ github.event.pull_request.number }}
   cancel-in-progress: true
@@ -17,28 +16,34 @@ jobs:
   impact-report:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: '22'
       - name: Validate feature impact mappings and tests
-        run: node --test app/scripts/feature-impact.test.mjs
+        run: |
+          node --test app/scripts/feature-impact.test.mjs
+          node --test app/scripts/release-scope.test.mjs
       - name: Validate REST-to-MCP API contract and generate gap report
         run: |
           node --test app/scripts/mcp-api-contract.test.mjs
           node app/scripts/mcp-api-contract.mjs --out mcp-api-report.md --json mcp-api-report.json
       - name: Analyze PR changes and publish job summary
-        run: node app/scripts/feature-impact.mjs --base "origin/${{ github.base_ref }}" --head HEAD --out impact-report.md --json impact-report.json
+        run: node app/scripts/feature-impact.mjs --base "${{ github.event.pull_request.base.sha }}" --head HEAD --out impact-report.md --json impact-report.json
+      - name: Summarize candidate-specific release review (advisory only)
+        run: node app/scripts/release-scope.mjs --impact impact-report.json --out release-scope-report.md --json release-scope-report.json
       - name: Save report artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: matrix-prp-impact-report
           path: |
             impact-report.md
             impact-report.json
+            release-scope-report.md
+            release-scope-report.json
             mcp-api-report.md
             mcp-api-report.json
           retention-days: 14
