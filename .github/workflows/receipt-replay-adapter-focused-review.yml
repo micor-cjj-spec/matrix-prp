@@ -1,0 +1,17 @@
+name: Receipt replay adapter focused review (offline only)
+on:
+  push:
+    branches: [review/cicd-v2-receipt-replay-20261213]
+permissions:
+  contents: read
+jobs:
+  replay-review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Existing signatures and transactional replay rehearsal
+        working-directory: app/scripts
+        run: python3 -m unittest -v test_staging_authenticated_receipts test_staging_receipt_replay_rehearsal test_staging_receipt_replay_adapter
