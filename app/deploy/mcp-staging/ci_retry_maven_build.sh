@@ -43,6 +43,12 @@ for attempt in 1 2 3; do
     # already has bounded internal retries. Never retry this ambiguous
     # outcome in the outer helper, even if incidental transport text exists.
     detail=UNCLASSIFIED_WRAPPER
+  elif grep -Eiq 'Malformed POM|Non-parseable POM|Unrecognised tag|Unknown lifecycle phase|No plugin found for prefix|The goal you specified requires a project to execute|Invalid packaging for parent POM' "$log"; then
+    diagnostic=MAVEN_MODEL_OR_CONFIGURATION
+    detail=MODEL_OR_CONFIGURATION
+  elif [[ "$status" == 126 || "$status" == 127 || "$status" == 137 || "$status" == 143 ]]; then
+    diagnostic=PROCESS_EXIT_OR_SIGNAL
+    detail=EXEC_OR_SIGNAL
   elif grep -Eiq 'Could not transfer artifact|Could not resolve dependencies|Non-resolvable parent POM' "$log"; then
     diagnostic=DEPENDENCY_OR_NETWORK
     if grep -Eiq 'status code: 429|Too Many Requests' "$log"; then
@@ -57,6 +63,12 @@ for attempt in 1 2 3; do
     else
       detail=UNCLASSIFIED_DEPENDENCY
     fi
+  elif grep -Eiq 'Failed to execute goal|MojoExecutionException|MojoFailureException' "$log"; then
+    diagnostic=MAVEN_PLUGIN_EXECUTION
+    detail=PLUGIN_EXECUTION
+  elif [[ ! -s "$log" ]]; then
+    diagnostic=EMPTY_BUILD_LOG
+    detail=NO_OUTPUT
   fi
   # Static categories only: never display the matched raw line or URL.
   echo "${mode}_DIAG_MAVEN_BUILD_DETAIL=$detail ATTEMPT=$attempt" >&2
