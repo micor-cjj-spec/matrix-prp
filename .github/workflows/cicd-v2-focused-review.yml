@@ -1,0 +1,39 @@
+# Focused CI-only preintegration review; no shared host or deployment.
+name: CI-CD V2 focused Maven and credential source review
+on:
+  push:
+    branches: [review/cicd-v2-pinned-e2e-maven-20261213]
+    paths:
+      - '.github/workflows/cicd-v2-focused-review.yml'
+      - 'app/deploy/mcp-oauth/test_full_e2e_ci.sh'
+      - 'app/scripts/deploy-workflow-contract.test.mjs'
+      - 'app/backend/src/**'
+permissions:
+  contents: read
+jobs:
+  focused-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Validate actual Node and shell contract
+        run: |
+          set -Eeuo pipefail
+          bash -n app/deploy/mcp-oauth/test_full_e2e_ci.sh
+          bash -n app/deploy/mcp-staging/ci_prepare_maven_3916.sh
+          node --test app/scripts/deploy-workflow-contract.test.mjs
+          python3 -m unittest discover -s app/deploy/mcp-staging -p test_ci_retry_maven_build.py -v
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: app/backend/pom.xml
+      - name: Verify pinned Maven distribution and targeted synthetic credential regressions
+        run: |
+          set -Eeuo pipefail
+          bash app/deploy/mcp-staging/ci_prepare_maven_3916.sh
+          cd app/backend
+          "$RUNNER_TEMP/apache-maven-3.9.16/bin/mvn" -B -ntp -Dtest=PersonalOsChatExtractionServiceTest,PersonalOsPlanningAdviceServiceTest,PersonalOsGrantRegistryTest,AiContextConsentCapacityTest test
