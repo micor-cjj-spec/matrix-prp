@@ -46,7 +46,11 @@ jobs:
           99c6e25cc3c22648391c48517193175155a798c7 c5ce8b5fd9366a1292c2e85e309b5eca4ddbc6af internal/converter/internal/otelcolconvert/converter_otlphttpexporter.go
           3a0da484c09da7db7fa4f4445fa76e99c1700ab9 7219d00d2342f1ddc396c4302eae305d33c10250 internal/converter/internal/otelcolconvert/converter_otlpreceiver.go
           97c993b5b61a584232fc0c4e92e4f8ef6e68597a 6183baadea115beddd69a8743f534024698c415e internal/converter/internal/otelcolconvert/converter_splunkhecexporter.go
+          49f218d4364551ef34614bb5631bf5685ebfa071 f6c2c2d2ab90a84d88a65d8cfec33fbb25c76653 internal/converter/internal/otelcolconvert/testdata/splunkhec.yaml
           FILES
+          # Upstream fixture uses nested keepalive; expected Alloy output must remain unchanged.
+          test "$(git hash-object internal/converter/internal/otelcolconvert/testdata/splunkhec.alloy)" = 17b136ba937c1f2430d3e147f6e74af89e19527c
+          test "$(git rev-parse FETCH_HEAD:internal/converter/internal/otelcolconvert/testdata/splunkhec.alloy)" = 17b136ba937c1f2430d3e147f6e74af89e19527c
           # Keep the stable queue storage API: only the HTTP keepalive migration is backported.
           python3 - <<'COMPAT'
           from pathlib import Path
@@ -56,8 +60,8 @@ jobs:
               assert s.count(old)==1,p
               p.write_text(s.replace(old,'state.LookupExtension(*queue.StorageID)'))
           COMPAT
-          git diff -- internal/component/otelcol/config_http.go internal/component/otelcol/config_http_test.go internal/component/otelcol/exporter/datadog/config/config_datadog.go internal/component/otelcol/exporter/splunkhec/config/splunkhec.go internal/converter/internal/otelcolconvert/converter_datadogexporter.go internal/converter/internal/otelcolconvert/converter_faroexporter.go internal/converter/internal/otelcolconvert/converter_otlphttpexporter.go internal/converter/internal/otelcolconvert/converter_otlpreceiver.go internal/converter/internal/otelcolconvert/converter_splunkhecexporter.go > "$RUNNER_TEMP/obs-alloy-evidence/http-compat.patch"
-          test "$(git diff --name-only | wc -l)" = 9
+          git diff -- internal/component/otelcol/config_http.go internal/component/otelcol/config_http_test.go internal/component/otelcol/exporter/datadog/config/config_datadog.go internal/component/otelcol/exporter/splunkhec/config/splunkhec.go internal/converter/internal/otelcolconvert/converter_datadogexporter.go internal/converter/internal/otelcolconvert/converter_faroexporter.go internal/converter/internal/otelcolconvert/converter_otlphttpexporter.go internal/converter/internal/otelcolconvert/converter_otlpreceiver.go internal/converter/internal/otelcolconvert/converter_splunkhecexporter.go internal/converter/internal/otelcolconvert/testdata/splunkhec.yaml > "$RUNNER_TEMP/obs-alloy-evidence/http-compat.patch"
+          test "$(git diff --name-only | wc -l)" = 10
           python3 - <<'PY'
           from pathlib import Path
           p=Path("Dockerfile")
@@ -75,7 +79,7 @@ jobs:
               && go list -m all > /patch-evidence/root-after.txt \\
               && (cd collector && go list -m all) > /patch-evidence/collector-after.txt \\
               && git diff -- go.mod go.sum collector/go.mod collector/go.sum > /patch-evidence/dependencies.patch \\
-              && test -z "$(git diff --name-only -- . ':!go.mod' ':!go.sum' ':!collector/go.mod' ':!collector/go.sum' ':!internal/component/otelcol/config_http.go' ':!internal/component/otelcol/config_http_test.go' ':!internal/component/otelcol/exporter/datadog/config/config_datadog.go' ':!internal/component/otelcol/exporter/splunkhec/config/splunkhec.go' ':!internal/converter/internal/otelcolconvert/converter_datadogexporter.go' ':!internal/converter/internal/otelcolconvert/converter_faroexporter.go' ':!internal/converter/internal/otelcolconvert/converter_otlphttpexporter.go' ':!internal/converter/internal/otelcolconvert/converter_otlpreceiver.go' ':!internal/converter/internal/otelcolconvert/converter_splunkhecexporter.go')"
+              && test -z "$(git diff --name-only -- . ':!go.mod' ':!go.sum' ':!collector/go.mod' ':!collector/go.sum' ':!internal/component/otelcol/config_http.go' ':!internal/component/otelcol/config_http_test.go' ':!internal/component/otelcol/exporter/datadog/config/config_datadog.go' ':!internal/component/otelcol/exporter/splunkhec/config/splunkhec.go' ':!internal/converter/internal/otelcolconvert/converter_datadogexporter.go' ':!internal/converter/internal/otelcolconvert/converter_faroexporter.go' ':!internal/converter/internal/otelcolconvert/converter_otlphttpexporter.go' ':!internal/converter/internal/otelcolconvert/converter_otlpreceiver.go' ':!internal/converter/internal/otelcolconvert/converter_splunkhecexporter.go' ':!internal/converter/internal/otelcolconvert/testdata/splunkhec.yaml')"
           """
           assert s.count("###\n\nFROM docker.io/library/ubuntu:")==1
           s=s.split("###\n\nFROM docker.io/library/ubuntu:",1)[0]
