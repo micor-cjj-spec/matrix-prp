@@ -1,0 +1,304 @@
+name: CI
+
+on:
+  push:
+    branches: [main, feat/multi-user-foundation]
+  pull_request:
+    branches: [main]
+
+jobs:
+  controller-compatibility:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify reviewed production controller migration compatibility
+        run: python3 app/deploy/check_controller_compatibility.py
+      - name: Exercise exact reviewed production preservation guards
+        run: python3 -m unittest discover -s app/deploy -p test_approved_controller.py
+
+  spring-ai-compatibility-spike:
+    # Independent Maven project; no Spring AI dependency is added to app/backend.
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: |
+            app/backend/pom.xml
+            app/experiments/spring-ai-spike/pom.xml
+      - name: Spring AI 1.1 offline DeepSeek compatibility tests
+        working-directory: app/backend
+        run: |
+          chmod +x mvnw
+          ./mvnw -B -f ../experiments/spring-ai-spike/pom.xml test
+
+  backend-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: app/backend/pom.xml
+      - name: Run backend tests
+        working-directory: app/backend
+        run: |
+          chmod +x mvnw
+          ./mvnw -B test
+
+  web-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: app/web/package-lock.json
+      - name: Install dependencies
+        working-directory: app/web
+        run: npm ci
+      - name: Typecheck and build Web
+        working-directory: app/web
+        run: npm run build
+      - name: Verify future migration registry contracts
+        run: node --test app/scripts/migration-policy-contract.test.mjs
+      - name: Check source text encoding
+        run: node app/scripts/check-text-encoding.mjs
+      - name: Audit manual Codex Worker boundaries
+        run: node --test app/scripts/codex-worker-contract.test.mjs
+      - name: Verify /prp/ production path build
+        working-directory: app/web
+        run: |
+          VITE_APP_BASE=/prp/ npm run build
+          node scripts/verify-deploy-base.mjs /prp/
+
+  mobile-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: app/mobile/package-lock.json
+      - name: Install mobile dependencies
+        working-directory: app/mobile
+        run: npm ci
+      - name: Typecheck and build Mobile H5
+        working-directory: app/mobile
+        run: |
+          npm run type-check
+          npm run build:h5
+
+  video-db-integration:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root-password
+          MYSQL_DATABASE: matrix_prp
+          MYSQL_USER: matrix_prp
+          MYSQL_PASSWORD: ci-app-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: app/backend/pom.xml
+      - name: Apply video schema to real MySQL
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y default-mysql-client
+          for schema in app/docker/mysql/init/*.sql; do
+            MYSQL_PWD=ci-app-password mysql --default-character-set=utf8mb4 -h 127.0.0.1 -u matrix_prp matrix_prp < "$schema"
+          done
+          # Keep integration DB aligned with all immutable migrations after the historical V1-V7 bootstrap.
+          for schema in $(find app/backend/src/main/resources/db/migration -name 'V*__*.sql' | sort -V); do
+            version=$(basename "$schema" | sed -E 's/V([0-9]+)__.*/\1/')
+            if [ "$version" -gt 7 ]; then
+              MYSQL_PWD=ci-app-password mysql --default-character-set=utf8mb4 -h 127.0.0.1 -u matrix_prp matrix_prp < "$schema"
+            fi
+          done
+      - name: Verify video, private notification and wellness rules against MySQL
+        working-directory: app/backend
+        env:
+          MATRIX_PRP_DB_PASSWORD: ci-app-password
+          MATRIX_PRP_BOOTSTRAP_USERNAME: video_admin
+          MATRIX_PRP_BOOTSTRAP_PASSWORD: video-test-admin-password-2026
+          MATRIX_PRP_JWT_SECRET: ci-integration-only-secret-key-at-least-32-bytes
+          MATRIX_PRP_VIDEO_ROOT: ${{ runner.temp }}/prp-video-it
+        run: |
+          chmod +x mvnw
+          ./mvnw -B -Dtest=VideoDatabaseIT,NotificationDatabaseIT,WellnessDatabaseIT,AiDatabaseIT,AgentTaskDatabaseIT,CodexJobDatabaseIT,FinanceLedgerDatabaseIT,FinanceImportDatabaseIT test
+
+
+  deployment-gate-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test production deployment data-preservation rules
+        run: python3 -m unittest discover -s app/deploy -p 'test_*.py' -v
+
+  expanded-schema-backend-compatibility:
+    # Independent Spring Boot API regressions against an additive real PRP
+    # finance-table column in TWO CI-only MySQL databases. No production access.
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root-password
+          MYSQL_DATABASE: matrix_prp
+          MYSQL_USER: matrix_prp
+          MYSQL_PASSWORD: ci-app-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out main application baseline in a separate directory
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: baseline
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: |
+            app/backend/pom.xml
+            baseline/app/backend/pom.xml
+      - name: Provision two isolated test-only databases
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y default-mysql-client
+          MYSQL_PWD=ci-root-password mysql -h 127.0.0.1 -uroot -e "
+            CREATE DATABASE matrix_prp_expand_app_baseline CHARACTER SET utf8mb4;
+            CREATE DATABASE matrix_prp_expand_app_candidate CHARACTER SET utf8mb4;
+            GRANT ALL PRIVILEGES ON matrix_prp_expand_app_baseline.* TO 'matrix_prp'@'%';
+            GRANT ALL PRIVILEGES ON matrix_prp_expand_app_candidate.* TO 'matrix_prp'@'%';"
+      - name: Run independent backend compatibility suites on expanded schema
+        env:
+          PRP_EXPANDED_APP_TEST: synthetic-only
+          MYSQL_PWD: ci-app-password
+        run: bash app/scripts/verify-expanded-backend-compatibility.sh
+      - name: Build both executable JARs and probe isolated HTTP services
+        env:
+          PRP_EXPANDED_APP_TEST: synthetic-only
+          MYSQL_PWD: ci-app-password
+        run: bash app/scripts/verify-expanded-jar-http.sh
+      - name: Upload scrubbed CI-only JAR source and SHA256 receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: prp-ci-synthetic-jar-http-provenance
+          path: ${{ runner.temp }}/prp-expand-jar-receipts/prp-*-jar-http.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  db-migration-integration:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root-password
+          MYSQL_DATABASE: matrix_prp
+          MYSQL_USER: matrix_prp
+          MYSQL_PASSWORD: ci-app-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: app/backend/pom.xml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Assert historical scripts match Flyway immutable migrations
+        run: node app/scripts/verify-db-migrations.mjs
+      - name: Create empty and legacy CI schemas
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y default-mysql-client
+          MYSQL_PWD=ci-root-password mysql -h 127.0.0.1 -uroot -e "
+            CREATE DATABASE matrix_prp_flyway CHARACTER SET utf8mb4;
+            CREATE DATABASE matrix_prp_legacy CHARACTER SET utf8mb4;
+            GRANT ALL PRIVILEGES ON matrix_prp_flyway.* TO 'matrix_prp'@'%';
+            GRANT ALL PRIVILEGES ON matrix_prp_legacy.* TO 'matrix_prp'@'%';"
+          for schema in app/docker/mysql/init/*.sql; do
+            MYSQL_PWD=ci-app-password mysql --default-character-set=utf8mb4 -h 127.0.0.1 -u matrix_prp matrix_prp_legacy < "$schema"
+          done
+      - name: Rehearse nullable expansion on synthetic isolated MySQL
+        env:
+          CI: 'true'
+          MYSQL_PWD: ci-app-password
+          PRP_EXPAND_MYSQL_TEST: '1'
+        run: |
+          MYSQL_PWD=ci-root-password mysql -h 127.0.0.1 -uroot -e "
+            CREATE DATABASE matrix_prp_expand_verify CHARACTER SET utf8mb4;
+            CREATE DATABASE matrix_prp_expand_restore_verify CHARACTER SET utf8mb4;
+            GRANT ALL PRIVILEGES ON matrix_prp_expand_verify.* TO 'matrix_prp'@'%';
+            GRANT ALL PRIVILEGES ON matrix_prp_expand_restore_verify.* TO 'matrix_prp'@'%';"
+          python3 -m unittest discover -s app/deploy -p 'test_expand_*mysql.py' -v
+      - name: Verify read-only legacy baseline gate
+        env:
+          MYSQL_PWD: ci-app-password
+          MATRIX_PRP_DB_NAME: matrix_prp_legacy
+          MATRIX_PRP_DB_HOST: 127.0.0.1
+        run: node app/scripts/verify-legacy-baseline.mjs
+      - name: Run migration and preserved-row integration tests
+        working-directory: app/backend
+        env:
+          MATRIX_PRP_FLYWAY_FRESH_URL: jdbc:mysql://127.0.0.1:3306/matrix_prp_flyway?useSSL=false
+          MATRIX_PRP_FLYWAY_LEGACY_URL: jdbc:mysql://127.0.0.1:3306/matrix_prp_legacy?useSSL=false
+          MATRIX_PRP_FLYWAY_DB_USER: matrix_prp
+          MATRIX_PRP_FLYWAY_DB_PASSWORD: ci-app-password
+        run: |
+          chmod +x mvnw
+          ./mvnw -B -Dtest=FlywayMigrationIT test
+
+  safe-deployment-diagnostics:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate diagnostic syntax and permission boundaries
+        run: |
+          python3 -m venv /tmp/prp-diagnostic-tests
+          /tmp/prp-diagnostic-tests/bin/pip install PyYAML==6.0.3
+          /tmp/prp-diagnostic-tests/bin/python -m unittest discover -s app/deploy -v
+          bash -n app/deploy/admin_install_diagnostic.sh
+          sh -n app/deploy/ssh-gateway.sh
+          bash -n app/scripts/verify-expanded-backend-compatibility.sh
+          bash -n app/scripts/verify-expanded-jar-http.sh
+          python3 -m py_compile app/scripts/probe-expanded-jar-http.py
+          python3 -m py_compile app/deploy/collect_running_release_evidence.py app/deploy/reconcile_running_release.py
+          python3 -m py_compile app/deploy/review_release_evidence_bundle.py
+          node --test app/scripts/deploy-workflow-contract.test.mjs

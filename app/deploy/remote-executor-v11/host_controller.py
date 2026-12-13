@@ -7,6 +7,7 @@ the private store. No installation, permission grant or activation here.
 """
 import contextlib
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -16,7 +17,7 @@ import sys
 import time
 
 from host_ops import POLICY, run_host_job
-from protocol import InvalidJob, require, parse, uuid4_text
+from protocol import InvalidJob, require, parse, uuid4_text, canonical
 from task_grant import GrantStore, MAX_HOST_QUEUED
 
 CONFIG = Path("/etc/matrix-prp-remote-host-v1")
@@ -27,6 +28,12 @@ LOCK = STATE / "dispatch.lock"
 MAX_LEASE = 86400
 BLOCKING = ("RUNNING", "CANCEL_REQUESTED", "RECONCILE_REQUIRED")
 MAX_QUEUED = MAX_HOST_QUEUED
+# Exact closed-store schema from the reviewed GrantStore + RequestStore DDL.
+# Includes implicit unique indexes and sqlite_sequence; rejects extra triggers,
+# views, tables and rewritten DDL. Schema changes need a reviewed migration,
+# not an automatic update of this pin on a running host.
+STORE_SCHEMA_ROWS = 17
+STORE_SCHEMA_SHA256 = "d1ae406886039b2e91b28d63f4914caf7ebe7df0ce3f353e9fc3d9494f6a5b39"
 
 
 def trusted_directory(path, uid, private=False):
@@ -75,6 +82,19 @@ def enabled(clock=time.time):
         return False
 
 
+def verify_store_schema(path):
+    """Read-only exact schema pin, before any writable store initialization."""
+    with contextlib.closing(sqlite3.connect(path.as_uri()+"?mode=ro", uri=True)) as con:
+        con.execute("PRAGMA query_only=ON")
+        con.execute("PRAGMA trusted_schema=OFF")
+        rows = con.execute("""SELECT type,name,tbl_name,sql FROM sqlite_master
+                           ORDER BY type,name,tbl_name LIMIT ?""",
+                           (STORE_SCHEMA_ROWS+1,)).fetchall()
+        require(len(rows) == STORE_SCHEMA_ROWS
+                and hashlib.sha256(canonical(rows)).hexdigest() == STORE_SCHEMA_SHA256,
+                "host store schema drift")
+
+
 def checked_store():
     """No directory creation or migration of an unreviewed DB on dispatch."""
     require(os.geteuid() == 0, "local root controller required")
@@ -84,11 +104,7 @@ def checked_store():
         path = Path(str(DATABASE) + suffix)
         if os.path.lexists(path):
             private_file(path, 0)
-    # Verify expected schema via read-only connection before GrantStore init.
-    with contextlib.closing(sqlite3.connect(DATABASE.as_uri()+"?mode=ro", uri=True)) as con:
-        names = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        require({"grants", "revoked", "reservations", "admitted_jobs", "lifecycle_events",
-                 "host_requests", "host_nonces"} <= names, "unprovisioned store")
+    verify_store_schema(DATABASE)
     return GrantStore(DATABASE)
 
 
