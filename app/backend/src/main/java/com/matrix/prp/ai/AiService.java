@@ -164,9 +164,11 @@ public class AiService {
         boolean legacy = selected.provider().equals("deepseek")
             && selected.model().equals(gateway.legacyModel())
             && !(authorized == null ? settings.hasPersonalKey(user, "deepseek") : authorized.personalKey());
-        AiSettingsService.Runtime provider = legacy ? null : authorized == null
-            ? settings.resolve(user) : settings.resolve(user, selected.provider(), selected.model());
-        if (authorized != null && !legacy && provider.legacy() == authorized.personalKey())
+        // Freeze all consented runtime configurations before quota and worker admission.
+        AiSettingsService.Runtime provider = authorized != null
+            ? settings.resolve(user, selected.provider(), selected.model())
+            : legacy ? null : settings.resolve(user);
+        if (authorized != null && provider.legacy() == authorized.personalKey())
             throw AiContextConsentService.credentialChanged();
         if (legacy) gateway.requireLegacyConfigured();
         List<DeepSeekClient.ChatMessage> history = new ArrayList<>();
@@ -215,7 +217,7 @@ public class AiService {
                             : approved.contains("wellness") && mealCoverageIntent(content)
                             ? List.of(new AiToolPlanner.Call("wellness_meal_coverage",
                                 json.createObjectNode().put("days", coverageDays(content))))
-                            : planner.plan(legacy ? scopedPlannerRuntime(user, selected, authorized) : provider,
+                            : planner.plan(legacy && authorized == null ? settings.resolve(user) : provider,
                                 history, tools.definitions(approved));
                         List<Map<String,Object>> observations = new ArrayList<>();
                         for (var call : calls) {
@@ -283,14 +285,6 @@ public class AiService {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "AI workers are busy");
         }
         return emitter;
-    }
-
-    private AiSettingsService.Runtime scopedPlannerRuntime(long user, AiSettingsStore.Selection selected,
-            AiContextConsentService.AuthorizedContext authorized) {
-        if (authorized == null) return settings.resolve(user);
-        AiSettingsService.Runtime runtime = settings.resolve(user, selected.provider(), selected.model());
-        if (runtime.legacy() == authorized.personalKey()) throw AiContextConsentService.credentialChanged();
-        return runtime;
     }
 
     static boolean activityIntent(String text) {
