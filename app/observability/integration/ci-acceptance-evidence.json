@@ -82,8 +82,36 @@
     "start_max_disk_percent_exclusive": 80,
     "min_free_gib": 15,
     "min_mem_available_mib": 2560,
-    "requires_fresh_measurement": true
+    "requires_fresh_measurement": true,
+    "coordination": {
+      "release_window_issue": 552,
+      "release_window_comment": 7665274816,
+      "release_window": "NO_ACTIVE_CUTOVER; FRESH_SERIAL_ADMISSION_REQUIRED",
+      "execution_transport_issue": 506,
+      "execution_transport_comment": 7665620027,
+      "execution_transport": "LIVE_BLOCKED; NO_SUPPORTED_DIRECT_HOST_TERMINAL"
+    }
   },
   "production_lock": "UNCHANGED",
-  "deployment_authorized": false
+  "deployment_authorized": false,
+  "upstream_image_review": {
+    "platform": "linux/amd64",
+    "scope": "REVIEWED_CI_ONLY",
+    "scanner": "ghcr.io/aquasecurity/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb",
+    "prometheus": {
+      "image": "prom/prometheus-linux-amd64@sha256:295d34eaac6077215ba64a18e08775dfe634edbce2415dae00e907d561150d80",
+      "config": "sha256:6b80d1bfeb2301fb093d7ee42e312d017322b7b784b0c563a8e3850cd1227cba",
+      "scan_run": 49003621666,
+      "scan_job": 150725923561,
+      "reported_high_critical": 0
+    },
+    "blackbox": {
+      "image": "prom/blackbox-exporter-linux-amd64@sha256:6b07c4760f020098847e3b300b059dfbef8281bdbe10863f548aa9dbac8fa2f0",
+      "config": "sha256:202d95990ea152bd5910ad1637338b15ccf0f8ca9ac3880a1d9e9968e96cceb7",
+      "scan_run": 49004496123,
+      "scan_job": 150728750116,
+      "reported_high_critical": 0
+    },
+    "note": "Scan is time-bound evidence, not ongoing clearance or registry approval."
+  }
 }
