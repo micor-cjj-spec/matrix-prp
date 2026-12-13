@@ -113,6 +113,9 @@ class FlywayMigrationIT {
         assertThat(old.migrate().migrationsExecuted).isEqualTo(17);
         try(Connection connection=DriverManager.getConnection(url,user(),password());
             Statement st=connection.createStatement()) {
+            // The authenticated owner must exist for the shared owner-row mutex.
+            st.executeUpdate("INSERT INTO prp_users(id,username,display_name,password_hash) VALUES "
+                    + "(99999,'flyway_chat_owner_ci','Migration CI','not-a-login')");
             st.executeUpdate("INSERT INTO prp_ai_conversations(id,user_id,title,created_at,updated_at) VALUES "
                     + "('00000000-0000-0000-0000-00000000f018',99999,'historic chat',NOW(6),NOW(6))");
         }
