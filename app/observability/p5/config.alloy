@@ -1,0 +1,11 @@
+// Synthetic isolated CI only: read exactly one already projected file.
+loki.source.file "safe_events" {
+  targets = [{ "__path__" = "/fixture/safe.jsonl", "job" = "prp-ops-synthetic" }]
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

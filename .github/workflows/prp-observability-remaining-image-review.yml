@@ -1,0 +1,25 @@
+name: PRP observability remaining image review
+on:
+  pull_request:
+    branches:
+      - 'spike/observability-upstream-security-450-20261213'
+    paths:
+      - 'app/scripts/observability-upstream-security.py'
+      - '.github/workflows/prp-observability-remaining-image-review.yml'
+permissions:
+  contents: read
+jobs:
+  public-image-review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        group: [grafana-ubuntu, supporting]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Reuse pinned Trivy scanner for residual image risks
+        run: python3 app/scripts/observability-upstream-security.py ${{ matrix.group }}

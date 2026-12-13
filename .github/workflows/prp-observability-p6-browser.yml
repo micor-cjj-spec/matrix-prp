@@ -1,0 +1,177 @@
+name: PRP observability P6 browser role boundary
+on:
+  pull_request:
+    branches:
+      - 'feat/observability-v1-consolidated-20261212'
+    paths:
+      - '.github/workflows/prp-observability-p6-browser.yml'
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: app/web/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Reuse existing frontend build and browser driver
+        working-directory: app/web
+        env:
+          VITE_APP_BASE: /prp/
+          VITE_API_BASE: /prp/api
+          VITE_PRP_OBSERVABILITY_GRAFANA_URL: https://grafana.example.test/monitor/
+        run: |
+          set -Eeuo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          npm ci
+          npm run build
+          python3 -m pip install --no-cache-dir playwright==1.55.0
+          python3 -m playwright install --with-deps chromium webkit
+      - name: Test actual compiled Vue route with synthetic identities and intercepted navigation
+        working-directory: app/web
+        env:
+          VITE_APP_BASE: /prp/
+          VITE_API_BASE: /prp/api
+        run: |
+          set -Eeuo pipefail
+          npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > "$RUNNER_TEMP/p6-preview.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:4173/prp/ >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:4173/prp/ >/dev/null
+          python3 - <<'STATIC'
+          import re,urllib.request
+          base="http://127.0.0.1:4173"
+          html=urllib.request.urlopen(base+"/prp/").read().decode()
+          assets=re.findall(r'<script[^>]+src="([^"]+)"',html)
+          assert assets, "no compiled scripts"
+          for asset in assets:
+              assert asset.startswith("/prp/assets/"),asset
+              with urllib.request.urlopen(base+asset) as res:
+                  assert "javascript" in res.headers.get("Content-Type","").lower(),(asset,res.headers.get("Content-Type"))
+          print("OBS_P6_COMPILED_BASE=PASS")
+          STATIC
+          python3 - <<'PY'
+          import json,re
+          from urllib.parse import urlsplit
+          from playwright.sync_api import sync_playwright,expect
+          base="http://127.0.0.1:4173/prp"
+          target="https://grafana.example.test/monitor/"
+          token="P6_SYNTHETIC_BROWSER_TOKEN_NOT_A_CREDENTIAL"
+          def mark(engine,name):
+              print(f"OBS_P6_BROWSER_CASE={engine}|{name}:PASS",flush=True)
+          with sync_playwright() as p:
+              for engine in ("chromium","webkit"):
+                  browser=getattr(p,engine).launch()
+                  try:
+                      def scenario(role,profile_status=200,health_status=200,stored=True):
+                          ctx=browser.new_context(service_workers="block",viewport={"width":390,"height":844})
+                          calls=[]; nav=[]; unexpected=[]
+                          state={"health":health_status}
+                          if stored:
+                              ctx.add_init_script("localStorage.setItem('matrix-prp-token', "+json.dumps(token)+")")
+                          def route(r):
+                              q=r.request; u=urlsplit(q.url); headers=q.all_headers()
+                              if q.url==target:
+                                  nav.append({"headers":headers,"method":q.method})
+                                  r.fulfill(status=200,content_type="text/html",body="<h1>Independent authentication fixture</h1>")
+                                  return
+                              if (u.scheme,u.hostname,u.port)!=("http","127.0.0.1",4173):
+                                  unexpected.append(u.hostname); r.abort(); return
+                              if u.path.startswith("/prp/api/"):
+                                  calls.append((q.method,u.path,headers.get("authorization")))
+                                  if u.path=="/prp/api/users/me":
+                                      status=profile_status
+                                      data={"id":1,"username":"synthetic","displayName":"Synthetic","administrator":role=="admin"}
+                                  elif u.path=="/prp/api/health":
+                                      status=state["health"]
+                                      data={"status":"UP","service":"matrix-prp-backend"}
+                                  else:
+                                      status=404; data=None
+                                  r.fulfill(status=status,json={"code":"SUCCESS" if status==200 else "ERROR","message":"fixture","data":data})
+                                  return
+                              r.continue_()
+                          ctx.route("**/*",route)
+                          page=ctx.new_page()
+                          page.on("pageerror",lambda exc:print("OBS_P6_PAGE_ERROR="+str(exc)[:300],flush=True))
+                          page.on("requestfailed",lambda q:print("OBS_P6_REQUEST_FAILED="+urlsplit(q.url).path+"|"+str(q.failure)[:120],flush=True))
+                          return ctx,page,calls,nav,unexpected,state
+                      def clean(ctx,calls,nav,unexpected):
+                          assert not unexpected,unexpected
+                          assert not any("/health/runtime" in path or "/actuator" in path or method!="GET" for method,path,_ in calls),calls
+                          assert not any("authorization" in n["headers"] or "referer" in n["headers"] or "cookie" in n["headers"] for n in nav), "cross-origin header leak"
+                          ctx.close()
+                      ctx,page,calls,nav,unexpected,state=scenario("anonymous",stored=False)
+                      page.goto(base+"/me/observability")
+                      expect(page).to_have_url(re.compile(r"/prp/login(?:\?|$)"))
+                      expect(page.get_by_role("heading",name="统一监控与运维",exact=True)).to_have_count(0)
+                      assert not any(path.endswith("/health") for _,path,_ in calls) and not nav
+                      clean(ctx,calls,nav,unexpected); mark(engine,"anonymous-direct-denied")
+                      ctx,page,calls,nav,unexpected,state=scenario("ordinary")
+                      page.goto(base+"/me")
+                      expect(page.locator(".prp-profile-role")).to_have_text("个人用户")
+                      expect(page.get_by_role("link",name="统一监控与运维")).to_have_count(0)
+                      page.goto(base+"/me/observability")
+                      expect(page).to_have_url(base+"/me")
+                      expect(page.get_by_role("heading",name="统一监控与运维",exact=True)).to_have_count(0)
+                      assert not any(path.endswith("/health") for _,path,_ in calls) and not nav
+                      clean(ctx,calls,nav,unexpected); mark(engine,"ordinary-entry-hidden-direct-denied")
+                      ctx,page,calls,nav,unexpected,state=scenario("admin",profile_status=503)
+                      page.goto(base+"/me/observability")
+                      page.wait_for_timeout(1000)
+                      assert any(path.endswith("/users/me") for _,path,_ in calls)
+                      expect(page.get_by_role("heading",name="统一监控与运维",exact=True)).to_have_count(0)
+                      assert not any(path.endswith("/health") for _,path,_ in calls) and not nav
+                      clean(ctx,calls,nav,unexpected); mark(engine,"profile-outage-fails-closed")
+                      ctx,page,calls,nav,unexpected,state=scenario("admin",profile_status=401)
+                      page.goto(base+"/me/observability")
+                      expect(page).to_have_url(re.compile(r"/prp/login(?:\?|$)"))
+                      expect(page.get_by_role("heading",name="统一监控与运维",exact=True)).to_have_count(0)
+                      assert not any(path.endswith("/health") for _,path,_ in calls)
+                      clean(ctx,calls,nav,unexpected); mark(engine,"expired-profile-denied")
+                      ctx,page,calls,nav,unexpected,state=scenario("admin")
+                      page.goto(base+"/me")
+                      entry=page.get_by_role("link",name="统一监控与运维")
+                      expect(entry).to_be_visible(); entry.click()
+                      expect(page).to_have_url(base+"/me/observability")
+                      expect(page.get_by_role("heading",name="统一监控与运维",exact=True)).to_be_visible()
+                      expect(page.get_by_text("基础 API 可达",exact=True)).to_be_visible()
+                      expect(page.get_by_text("此检查不代表数据库、业务功能或其他服务健康。",exact=True)).to_be_visible()
+                      assert any(method=="GET" and path=="/prp/api/health" and auth=="Bearer "+token for method,path,auth in calls)
+                      assert not nav
+                      mark(engine,"admin-entry-and-basic-health")
+                      state["health"]=503
+                      page.get_by_role("button",name="刷新可达性").click()
+                      expect(page.get_by_text("状态未知",exact=True)).to_be_visible()
+                      state["health"]=200
+                      page.get_by_role("button",name="刷新可达性").click()
+                      expect(page.get_by_text("基础 API 可达",exact=True)).to_be_visible()
+                      mark(engine,"health-outage-and-recovery")
+                      link=page.get_by_role("link",name="打开 Grafana（独立认证）")
+                      expect(link).to_have_attribute("href",target)
+                      expect(link).to_have_attribute("rel","noopener noreferrer")
+                      expect(link).to_have_attribute("referrerpolicy","no-referrer")
+                      assert not nav
+                      with ctx.expect_page() as opened:
+                          link.click()
+                      popup=opened.value
+                      expect(popup.get_by_role("heading",name="Independent authentication fixture")).to_be_visible()
+                      assert len(nav)==1 and nav[0]["method"]=="GET"
+                      assert popup.evaluate("window.opener === null")
+                      clean(ctx,calls,nav,unexpected); mark(engine,"independent-navigation-no-credential-forwarding")
+                  finally:
+                      browser.close()
+          print("OBS_P6_BROWSER=PASS; COMPILED_VUE; SYNTHETIC_API_AND_GRAFANA; NO_LIVE_LOGIN",flush=True)
+          PY

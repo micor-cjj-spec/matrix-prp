@@ -1,0 +1,133 @@
+name: PRP observability retained artifact combination
+on:
+  pull_request:
+    branches:
+      - 'feat/observability-v1-consolidated-20261212'
+    paths:
+      - '.github/workflows/prp-observability-tested-combination.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  combination:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify retained archives and load exact accepted images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          cd "$work"
+          python3 - <<'PY'
+          import hashlib,json,os,subprocess,zipfile
+          from pathlib import Path
+          artifacts=[
+            {"name":"obs-grafana-tested-49011061136-1","artifact":16632842023,"run":49011061136,"head":"60ec76626da5b846ca9cc30d3934d770f671265d","checkout":"06f15b4358a6e1fbb75dbc95ae74c4896dd2cf2d","size":351538299,"zip":"6d02ca0628e827323cacb3629bae5e44b02b2fdc99d01227216b5b218a247a35","tar":"6aa88d8066e43d44fd4679afc67546d4e15d47d5b90b992c77d67f66e550f158","id":"sha256:839f6a684ce7527f375b972a6af3c73311a1ca3111006114113c4b0b2f685d30","tag":"obs-slim-repair:ci","result":"p1_p4","env":"OBS_DERIVED_GRAFANA_ID"},
+            {"name":"obs-alertmanager-tested-49009210199-1","artifact":16632390260,"run":49009210199,"head":"2ef2d3e90e94fd065bcc8ce3f82ca58665a04b28","checkout":"311a490c0161fa10960f7324e34a869e2d3905bc","size":87232042,"zip":"0df3014a255b28ae483c304ab12dd98153209471180af6626b1cc53403f46570","tar":"28ef54e5b7e50af95b26a753a6a41362e0693ab86de51fd661d38116c08c50f5","id":"sha256:60b853bb2cc6777a5681809615064c51c19296b46923753a0ee1091a5ed931b7","tag":"obs-am-patch:ci","result":"p3","env":"OBS_AM_PATCH_ID"},
+          ]
+          def digest(path):
+              with path.open("rb") as f: return hashlib.file_digest(f,"sha256").hexdigest()
+          repo=os.environ["GITHUB_REPOSITORY"]
+          for a in artifacts:
+              endpoint=f"repos/{repo}/actions/artifacts/{a['artifact']}"
+              m=json.loads(subprocess.check_output(["gh","api",endpoint]))
+              assert m["id"]==a["artifact"] and m["name"]==a["name"] and not m["expired"]
+              assert m["size_in_bytes"]==a["size"] and m["digest"]=="sha256:"+a["zip"]
+              assert m["workflow_run"]["id"]==a["run"] and m["workflow_run"]["head_sha"]==a["head"]
+              z=Path("artifact.zip")
+              with z.open("wb") as f: subprocess.run(["gh","api",endpoint+"/zip"],stdout=f,check=True,timeout=240)
+              assert z.stat().st_size==a["size"] and digest(z)==a["zip"],"outer archive mismatch"
+              with zipfile.ZipFile(z) as bundle:
+                  names=bundle.namelist()
+                  for name in ("image.tar","image.sha256","acceptance.json","report.json"):
+                      assert names.count(name)==1
+                      i=bundle.getinfo(name)
+                      assert not i.is_dir() and i.file_size < (3*1024**3 if name=="image.tar" else 32*1024**2)
+                  receipt=json.loads(bundle.read("acceptance.json"))
+                  assert receipt["scope"]=="CI_ONLY" and receipt["image_config_id"]==a["id"]
+                  assert receipt["workflow_sha"]==a["checkout"],"receipt exact merge checkout mismatch"
+                  assert int(receipt["run_id"])==a["run"] and int(receipt["run_attempt"])==1
+                  assert receipt[a["result"]]=="PASS" and receipt["high_critical"]==0
+                  assert bundle.read("image.sha256").decode().split()[0]==a["tar"]
+                  report=json.loads(bundle.read("report.json"))
+                  assert report["Results"] and not any(v.get("Severity") in ("HIGH","CRITICAL") for row in report["Results"] for v in row.get("Vulnerabilities") or [])
+                  bundle.extract("image.tar",".")
+              image=Path("image.tar")
+              assert digest(image)==a["tar"],"inner image archive mismatch"
+              subprocess.run(["docker","load","-i",str(image)],check=True,timeout=240)
+              obj=json.loads(subprocess.check_output(["docker","image","inspect",a["tag"]]))[0]
+              assert obj["Id"]==a["id"] and obj["Os"]=="linux" and obj["Architecture"]=="amd64"
+              with open(os.environ["GITHUB_ENV"],"a") as f: f.write(a["env"]+"="+a["id"]+"\n")
+              print("OBS_COMBINATION_RETAINED="+a["tag"]+"|"+a["id"]+"|"+str(a["artifact"])+":PASS",flush=True)
+              image.unlink();z.unlink()
+          PY
+      - name: Original P3 lifecycle with simultaneous exact Grafana Viewer queries
+        run: |
+          set -Eeuo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          git archive fb144920b0befbabcf86fbc8a38dc690a469f203 app/observability/p3 | tar -x -C "$work"
+          cd "$work/app/observability/p3"
+          python3 - <<'PY'
+          import os,textwrap
+          from pathlib import Path
+          p=Path("ci_alerts.py");s=p.read_text()
+          def rep(a,b):
+              global s
+              assert s.count(a)==1,a
+              s=s.replace(a,b)
+          rep("import copy","import copy\nimport base64\nimport secrets\nimport urllib.parse")
+          rep("quay.io/prometheus/prometheus@sha256:aafa9d694e6a883c02db516d9f6e5b84e14195f49a2a6456a4cca815edda72b9","prom/prometheus-linux-amd64@sha256:295d34eaac6077215ba64a18e08775dfe634edbce2415dae00e907d561150d80")
+          rep("quay.io/prometheus/alertmanager:v0.28.1","obs-am-patch:ci")
+          anchor='            cmd("docker","pull","--platform","linux/amd64",image,timeout=300)'
+          rep(anchor,'            if kind=="am":\n                img=json.loads(cmd("docker","image","inspect",image))[0]\n                check(img["Id"]==os.environ["OBS_AM_PATCH_ID"] and img["Os"]=="linux" and img["Architecture"]=="amd64","scanned-local-alertmanager")\n                refs[kind]=img["Id"]\n                continue\n'+anchor)
+          rep('        for net in nets.values():','        refs["grafana"]=os.environ["OBS_DERIVED_GRAFANA_ID"]\n        check(cmd("docker","image","inspect","-f","{{.Id}}","obs-slim-repair:ci")==refs["grafana"],"exact-retained-grafana")\n        names["grafana"]="p3-grafana-"+token\n        for net in nets.values():')
+          anchor='            webhook="http://"+w+":8080"'
+          block="""\
+          secret=secrets.token_urlsafe(32)
+          g=run("grafana","grafana","grafana",["-e","GF_SECURITY_ADMIN_PASSWORD="+secret,
+              "-e","GF_AUTH_ANONYMOUS_ENABLED=false","-e","GF_PLUGINS_PREINSTALL_DISABLED=true",
+              "-e","GF_ANALYTICS_REPORTING_ENABLED=false","-e","GF_ANALYTICS_CHECK_FOR_UPDATES=false",
+              "-e","GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES=false"],[],"384m","0.5")
+          graf="http://"+g+":3000"
+          basic={"Authorization":"Basic "+base64.b64encode(("admin:"+secret).encode()).decode()}
+          def grafreq(path,headers=None,method="GET",body=None):
+              h={"Content-Type":"application/json",**(headers or {})}
+              request=urllib.request.Request(graf+path,None if body is None else json.dumps(body).encode(),h,method=method)
+              with OPENER.open(request,timeout=5) as response:
+                  return json.loads(response.read())
+          eventually(lambda:grafreq("/api/health").get("database")=="ok","grafana-ready")
+          grafreq("/api/datasources",basic,"POST",{"uid":"prp-combined","name":"Synthetic","type":"prometheus","url":"http://prom:9090","access":"proxy","isDefault":True})
+          account=grafreq("/api/serviceaccounts",basic,"POST",{"name":"combined-viewer","role":"Viewer"})["id"]
+          access=grafreq(f"/api/serviceaccounts/{account}/tokens",basic,"POST",{"name":"combined","secondsToLive":900})
+          viewer={"Authorization":"Bearer "+access["key"]}
+          def graf_query(expr):
+              out=grafreq("/api/datasources/proxy/uid/prp-combined/api/v1/query?"+urllib.parse.urlencode({"query":expr}),viewer)
+              assert out["status"]=="success"
+              return out["data"]["result"]
+          eventually(lambda:len(graf_query("up"))==len(JOBS),"same-prometheus-nine-jobs-through-viewer")
+          try:
+              grafreq("/api/datasources",viewer,"POST",{"name":"denied","type":"prometheus","url":"http://prom:9090"})
+              raise AssertionError("viewer write allowed")
+          except urllib.error.HTTPError as e:
+              check(e.code in (401,403),"combined-viewer-write-denied")
+          """
+          rep(anchor,anchor+"\n"+textwrap.indent(textwrap.dedent(block)," "*12))
+          rep('            eventually(lambda: notify<=rows("firing"),"local-notification")','            eventually(lambda: notify<=rows("firing"),"local-notification")\n            eventually(lambda:want<={row["metric"]["alertname"] for row in graf_query(\'ALERTS{alertstate="firing",environment="synthetic"}\')},"grafana-same-firing-alerts")\n            check(True,"grafana-viewer-firing-correlated-with-alertmanager")')
+          rep('            check(True,"trigger-to-resolve")','            check(True,"trigger-to-resolve")\n            eventually(lambda:not graf_query(\'ALERTS{alertstate="firing",environment="synthetic"}\'),"grafana-same-alerts-resolved")\n            check(True,"grafana-viewer-resolution-correlated")')
+          rep('for addr,port in ((sys.argv[1],9090),(sys.argv[2],9093),(sys.argv[3],8080)):','for addr,port in ((sys.argv[1],9090),(sys.argv[2],9093),(sys.argv[3],8080),(sys.argv[4],3000)):')
+          rep('"python","-c",script,p,a,w)','"python","-c",script,p,a,w,g)')
+          compile(s,str(p),"exec");p.write_text(s)
+          PY
+          PYTHONDONTWRITEBYTECODE=1 python3 ci_alerts.py
+          test "$(docker image inspect -f '{{.Id}}' obs-am-patch:ci)" = "$OBS_AM_PATCH_ID"
+          test "$(docker image inspect -f '{{.Id}}' obs-slim-repair:ci)" = "$OBS_DERIVED_GRAFANA_ID"
+          echo "OBS_COMBINATION=PASS; EXACT_RETAINED_BYTES; SYNTHETIC_ONLY"

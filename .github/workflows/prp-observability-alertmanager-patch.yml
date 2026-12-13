@@ -1,0 +1,153 @@
+name: PRP observability Alertmanager security rebuild
+on:
+  pull_request:
+    branches:
+      - 'spike/observability-residual-reachability-450-20261213'
+    paths:
+      - '.github/workflows/prp-observability-alertmanager-patch.yml'
+permissions:
+  contents: read
+jobs:
+  build-and-regress:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Rebuild exact upstream release with fixed dependency
+        run: |
+          set -Eeuo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          git init -q "$work/source"
+          git -C "$work/source" fetch --depth=1 https://github.com/prometheus/alertmanager.git refs/tags/v0.35.1
+          git -C "$work/source" checkout --detach FETCH_HEAD
+          test "$(git -C "$work/source" rev-parse HEAD)" = cc2a702d3833dcdb115465827b2820cdef8a0a38
+          cd "$work/source"
+          # Use published UI assets, not empty placeholders or a modified UI.
+          curl -fsSL --retry 2 --max-time 60 https://api.github.com/repos/prometheus/alertmanager/releases/tags/v0.35.1 -o "$work/release.json"
+          python3 - "$work/release.json" "$work" <<'PY'
+          import json,sys,re
+          from pathlib import Path
+          d=json.load(open(sys.argv[1])); w=Path(sys.argv[2])
+          assert d["tag_name"]=="v0.35.1" and not d["draft"] and not d["prerelease"]
+          a=[x for x in d["assets"] if x["name"]=="alertmanager-web-ui-0.35.1.tar.gz"]
+          assert len(a)==1,"official UI asset missing"
+          a=a[0]; assert a["digest"]=="sha256:c1d5fc13bcfe8acac52993ce77378f60507c04a933182feb99524f948d6b1dd4"
+          assert a["browser_download_url"]=="https://github.com/prometheus/alertmanager/releases/download/v0.35.1/alertmanager-web-ui-0.35.1.tar.gz"
+          (w/"asset.sha").write_text(a["digest"].split(":")[1]+"  ui.tar.gz\n")
+          print("OBS_AM_UI_DIGEST="+a["digest"])
+          PY
+          curl -fsSL --retry 2 --max-time 180 https://github.com/prometheus/alertmanager/releases/download/v0.35.1/alertmanager-web-ui-0.35.1.tar.gz -o "$work/ui.tar.gz"
+          (cd "$work" && sha256sum -c asset.sha)
+          python3 - "$work/ui.tar.gz" <<'PY'
+          import tarfile,sys
+          with tarfile.open(sys.argv[1]) as t:
+              members=t.getmembers()
+              assert all(m.name=="dist" or m.name.startswith("dist/") for m in members)
+              t.extractall("ui/app",filter="data")
+          PY
+          test -d ui/app/dist/elm
+          test -d ui/app/dist/mantine
+          test -f template/email.tmpl
+          export GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org GOTOOLCHAIN=go1.27.5
+          go version
+          test "$(go env GOVERSION)" = go1.27.5
+          go list -m all > "$work/modules-before"
+          go get golang.org/x/net@v0.62.0
+          go mod verify
+          go list -m all > "$work/modules-after"
+          evidence="$RUNNER_TEMP/obs-am-evidence"
+          mkdir -m 0755 "$evidence"
+          cp "$work/modules-before" "$work/modules-after" "$work/asset.sha" go.mod go.sum "$evidence/"
+          git diff -- go.mod go.sum > "$evidence/dependency.patch"
+          git diff -- go.mod go.sum
+          diff -u "$work/modules-before" "$work/modules-after" || test "$?" = 1
+          test "$(go list -m -f '{{.Version}}' golang.org/x/net)" = v0.62.0
+          test -z "$(git diff --name-only -- . ':!go.mod' ':!go.sum')"
+          mkdir "$work/bin"
+          for bin in alertmanager amtool; do
+            CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath -tags netgo -ldflags "-X github.com/prometheus/common/version.Version=0.35.1-prp.xnet1 -X github.com/prometheus/common/version.Revision=cc2a702d3833dcdb115465827b2820cdef8a0a38" -o "$work/bin/$bin" "./cmd/$bin"
+            go version -m "$work/bin/$bin" > "$work/$bin.buildinfo"
+            grep -E 'golang.org/x/net[[:space:]]+v0.62.0' "$work/$bin.buildinfo"
+            sha256sum "$work/bin/$bin"
+          done
+          cp "$work/"*.buildinfo "$evidence/"
+          (cd "$work/bin" && sha256sum alertmanager amtool) > "$evidence/binaries.sha256"
+          ref=prom/alertmanager@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
+          docker pull --platform linux/amd64 "$ref"
+          test "$(docker image inspect -f '{{.Id}}' "$ref")" = sha256:c14aca9b65c86309c47748a2f3645ec1379a50c91878963c90f62125376cb256
+          printf 'FROM %s\nCOPY alertmanager /bin/alertmanager\nCOPY amtool /bin/amtool\nLABEL org.opencontainers.image.version="0.35.1-prp.xnet1"\n' "$ref" > "$work/bin/Dockerfile"
+          docker build --network none --pull=false -t obs-am-patch:ci "$work/bin"
+          test "$(docker image inspect -f '{{.Config.User}}' obs-am-patch:ci)" = "$(docker image inspect -f '{{.Config.User}}' "$ref")"
+          echo "OBS_AM_PATCH_ID=$(docker image inspect -f '{{.Id}}' obs-am-patch:ci)" >> "$GITHUB_ENV"
+      - name: Scan exact local rebuild without exclusions
+        run: |
+          set -Eeuo pipefail
+          test "$(docker image inspect -f '{{.Id}}' obs-am-patch:ci)" = "$OBS_AM_PATCH_ID"
+          work="$RUNNER_TEMP/obs-am-evidence"
+          test -d "$work"
+          docker save obs-am-patch:ci -o "$work/image.tar"
+          chmod 755 "$work"; chmod 644 "$work/image.tar"
+          (cd "$work" && sha256sum image.tar > image.sha256 && cat image.sha256)
+          scanner=ghcr.io/aquasecurity/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+          docker pull --platform linux/amd64 "$scanner"
+          docker run --rm --cap-drop ALL --security-opt no-new-privileges --mount "type=bind,src=$work/image.tar,dst=/image.tar,readonly" "$scanner" image --input /image.tar --scanners vuln --severity HIGH,CRITICAL --ignorefile /dev/null --format json --timeout 7m --exit-code 0 > "$work/report.json"
+          python3 - "$work/report.json" <<'PY'
+          import json,sys
+          targets=json.load(open(sys.argv[1]))["Results"]
+          assert targets
+          rows=[(r["Target"],v["VulnerabilityID"],v["PkgName"],v["Severity"]) for r in targets for v in r.get("Vulnerabilities") or []]
+          for row in rows: print("OBS_AM_PATCH_FINDING="+json.dumps(row))
+          print("OBS_AM_PATCH_HIGH_CRITICAL="+str(len(rows)))
+          assert not rows,"remaining HIGH/CRITICAL"
+          PY
+      - name: Original P3 rules and real isolated lifecycle with same scanned binary
+        run: |
+          set -Eeuo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          git archive fb144920b0befbabcf86fbc8a38dc690a469f203 app/observability/p3 | tar -x -C "$work"
+          cd "$work/app/observability/p3"
+          python3 - <<'PY'
+          import os,hashlib
+          from pathlib import Path
+          p=Path("ci_alerts.py")
+          s=p.read_text()
+          print("OBS_AM_P3_ORIGINAL_SHA256="+hashlib.sha256(p.read_bytes()).hexdigest())
+          def rep(a,b):
+              global s
+              assert s.count(a)==1,a
+              s=s.replace(a,b)
+          rep("quay.io/prometheus/prometheus@sha256:aafa9d694e6a883c02db516d9f6e5b84e14195f49a2a6456a4cca815edda72b9","prom/prometheus-linux-amd64@sha256:295d34eaac6077215ba64a18e08775dfe634edbce2415dae00e907d561150d80")
+          rep("quay.io/prometheus/alertmanager:v0.28.1","obs-am-patch:ci")
+          anchor='            cmd("docker","pull","--platform","linux/amd64",image,timeout=300)'
+          rep(anchor,'            if kind=="am":\n                img=json.loads(cmd("docker","image","inspect",image))[0]\n                check(img["Id"]==os.environ["OBS_AM_PATCH_ID"] and img["Os"]=="linux" and img["Architecture"]=="amd64","scanned-local-alertmanager")\n                refs[kind]=img["Id"]\n                continue\n'+anchor)
+          compile(s,str(p),"exec"); p.write_text(s)
+          PY
+          PYTHONDONTWRITEBYTECODE=1 python3 ci_alerts.py
+          test "$(docker image inspect -f '{{.Id}}' obs-am-patch:ci)" = "$OBS_AM_PATCH_ID"
+          echo "OBS_AM_PATCH_P3=PASS|$OBS_AM_PATCH_ID"
+          export OBS_AM_PATCH_ID
+          python3 - <<'PY'
+          import json,os
+          from pathlib import Path
+          p=Path(os.environ["RUNNER_TEMP"])/"obs-am-evidence"
+          (p/"acceptance.json").write_text(json.dumps({"image_config_id":os.environ["OBS_AM_PATCH_ID"],"workflow_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"run_attempt":os.environ["GITHUB_RUN_ATTEMPT"],"source":"cc2a702d3833dcdb115465827b2820cdef8a0a38","scope":"CI_ONLY","p3":"PASS","high_critical":0},indent=2)+"\n")
+          PY
+          cd "$RUNNER_TEMP/obs-am-evidence"
+          sha256sum -c image.sha256
+          docker image rm obs-am-patch:ci
+          docker load -i image.tar
+          test "$(docker image inspect -f '{{.Id}}' obs-am-patch:ci)" = "$OBS_AM_PATCH_ID"
+          echo "OBS_AM_ARCHIVE_RELOAD=PASS"
+      - name: Retain only tested image and public build evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: obs-alertmanager-tested-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/obs-am-evidence/
+          if-no-files-found: error
+          retention-days: 14

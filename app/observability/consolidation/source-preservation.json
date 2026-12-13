@@ -1,0 +1,664 @@
+{
+  "kind": "source-preservation-candidate",
+  "issues": [
+    450,
+    309
+  ],
+  "base_dev": "4397169413cd1c43844c7ac21fddc3016e5dfcba",
+  "production_hold_blob": "a6b2d96412701189378ecc727b59cad837d7ad2a",
+  "status": "SOURCE_PRESERVATION_ONLY_NEW_HEAD_CI_AND_REVIEW_PENDING",
+  "sources": [
+    {
+      "pr": 451,
+      "head": "e8e5536f3d0dcdd2852f597a0402529332c24f42",
+      "files": [
+        {
+          "path": ".github/workflows/prp-observability-p1.yml",
+          "blob": "9e46c73c5d6f662090edcc971b2c289841d369f7",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/README.md",
+          "blob": "93c592de43f02d9554fa3decae1b89c2864f6e95",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/ci_capacity.py",
+          "blob": "70f6df3ec2f272c8ad26abd885639d70fcc9a00e",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/ci_image_review.py",
+          "blob": "fad22ec1f20eb98c424d60012cd31d2ed0cbff22",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/ci_pilot.py",
+          "blob": "35b65fd8dc22dc7c9e104b6ba1ab6020daac1985",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/ci_smoke.py",
+          "blob": "6a3a12e26ffd923737aa7ce35a163f6ab91a3bd8",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/pilot/README.md",
+          "blob": "9280d71f4b587236a2f07c879e3fd86c7a227c79",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/pilot/compose.yml",
+          "blob": "cc9788dc24e392c490e3e8444a1f946b8d67235b",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/pilot/prometheus.yml",
+          "blob": "34e23f1cde8a5b688414b07136cf0420e2b2dd9a",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/pilot/prp-observability-node.service",
+          "blob": "3846a584fb6ccc126672787b0f1945c212b46623",
+          "mode": "100644"
+        }
+      ]
+    },
+    {
+      "pr": 476,
+      "head": "ee34a882c5a1a2296303a1a751a7869eb661b760",
+      "files": [
+        {
+          "path": ".github/workflows/prp-observability-p2-1.yml",
+          "blob": "feb8faeb400a7205a489d69ed525cc13a6d3cb14",
+          "mode": "100644"
+        },
+        {
+          "path": ".github/workflows/prp-observability-p2-2.yml",
+          "blob": "83f2b8343da5b33a5e19fa58828f2e9338a7224e",
+          "mode": "100644"
+        },
+        {
+          "path": ".github/workflows/prp-observability-p2-3.yml",
+          "blob": "e31bb261d5183d90def80120389bfb112ef5f940",
+          "mode": "100644"
+        },
+        {
+          "path": ".github/workflows/prp-observability-p2-4.yml",
+          "blob": "cfbe20618e2bb7435d16f91d1be57fd97448df68",
+          "mode": "100644"
+        },
+        {
+          "path": ".github/workflows/prp-observability-p2-5.yml",
+          "blob": "94126e9b2a222945e143337c19b04abb81135632",
+          "mode": "100644"
+        },
+        {
+          "path": ".github/workflows/prp-observability-p2-6.yml",
+          "blob": "b3a5e08560794c5ae80b7646e7c4dab0092e1755",
+          "mode": "100644"
+        },
+        {
+          "path": ".github/workflows/prp-observability-p2-integration.yml",
+          "blob": "063d87bfdb6251ce2278519812601096cb6a2ab6",
+          "mode": "100644"
+        },
+        {
+          "path": "app/backend/pom.xml",
+          "blob": "424219167598250c7a80c7b2d91e199d56d5e7ae",
+          "mode": "100644"
+        },
+        {
+          "path": "app/backend/src/main/java/com/matrix/prp/config/ObservabilityConfig.java",
+          "blob": "3cea8f16114f31e399f6a94f06727558b7967f78",
+          "mode": "100644"
+        },
+        {
+          "path": "app/backend/src/main/resources/application-observability.yml",
+          "blob": "626cf68b69161fc59733ce994ea7b0cb7046c61d",
+          "mode": "100644"
+        },
+        {
+          "path": "app/backend/src/main/resources/application.yml",
+          "blob": "b0171f191d46ac790fa87ea1c195ce0d8ebfdcdc",
+          "mode": "100644"
+        },
+        {
+          "path": "app/backend/src/test/java/com/matrix/prp/config/ObservabilityDisabledTests.java",
+          "blob": "3f1e0a41860d438786470570c57a88403558949d",
+          "mode": "100644"
+        },
+        {
+          "path": "app/backend/src/test/java/com/matrix/prp/config/ObservabilityMetricsTests.java",
+          "blob": "5b52f2b0574b5c41a35c7559116ce07c84c55590",
+          "mode": "100644"
+        },
+        {
+          "path": "app/backend/src/test/java/com/matrix/prp/config/ObservabilityPoolIT.java",
+          "blob": "63d0a39a9eb0424e022b103ca57631a0c4bcc44d",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/integration/README.md",
+          "blob": "18fb0402ec9f56fea67891fac08da00a8e7dd6e4",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/integration/ci_integration.py",
+          "blob": "a4d4666b0d4faace7ce9c806247593644e59c3ba",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/integration/fixture.py",
+          "blob": "532f0dda888d5410ff64db168890436ba6d79ee2",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/integration/prometheus.yml",
+          "blob": "d82f0238c6b5699495203aca88911ef73b7a6cd9",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/integration/source-manifest.json",
+          "blob": "bac2fbe5c0aa3c109d705156ba220f9266f34c3d",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p2-1/README.md",
+          "blob": "9c2da85b9d52c1b88a9124273292483feae2f97d",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p2-1/blackbox.yml",
+          "blob": "982cd546846134be271043ee78e95d6b169c5093",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p2-1/ci_availability.py",
+          "blob": "d1cafa264f3bceed42d66be7ffab2ca218f715d9",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p2-1/fixture.py",
+          "blob": "5db4d3967d0c48192e854952cf5c5fec3e6b7481",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p2-1/prometheus.yml",
+          "blob": "5fed854d13c15e7996a055d473284bcbf083d460",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p2-2/README.md",
+          "blob": "6058c4c3c47c439d27c48a259094b1c7388d79d3",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p2-3/README.md",
+          "blob": "586c435fcf3b985008dcdf613c8fb41f9d71305b",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p2-3/ci_cgroups.py",
+          "blob": "4bc8cf97ff39ae289c66a5ab9c3d266593553997",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p2-3/dashboard.json",
+          "blob": "53ae01ad0e5d24d7b937a845cedb2fb714e56e41",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p2-3/fixture.py",
+          "blob": "0030d757bc21d98c2e7132310d93555cc3e08fce",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p2-4/README.md",
+          "blob": "85a95c949452c56653a7702a1d160172f45a8bb9",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p2-4/ci_mysql.py",
+          "blob": "d2c8bd8081e088dddc6c876c7b061e3e7302a059",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p2-4/dashboard.json",
+          "blob": "7dde32df5b5ffb599726b8017e9fbdbc27bc09c4",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p2-4/fixed_proxy.py",
+          "blob": "7de7b43ec3ea474d0508b90b4021c009fb417601",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p2-5/README.md",
+          "blob": "bb778cf7943a9d2954d4cb139bfabfe01198355b",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p2-5/ci_gateway.py",
+          "blob": "64ad79d21031ec128956e62e83d8a489ad7787fc",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p2-5/dashboard.json",
+          "blob": "13353a781d2c1a01c5f3e6484dff73a18bdabf13",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p2-5/fixed_proxy.py",
+          "blob": "d62c81e13319e13989a2d50764c679607172f39a",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p2-5/nginx.conf.template",
+          "blob": "09535ec2fca7c0ef349928ed7ed4690b4f6bc607",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p2-6/README.md",
+          "blob": "29d6157177ccdad6549ff8713654f496f46db464",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p2-6/dashboard.json",
+          "blob": "7417d91637d6e5721a3055487c9823f06bf50f6f",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p2-6/projection.py",
+          "blob": "c65402f4e71ab1b7728fd516ba4860db59fef8a2",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p2-6/test_projection.py",
+          "blob": "5ee73ebe6b50043e6a18d86e356905d589b6428b",
+          "mode": "100644"
+        }
+      ]
+    },
+    {
+      "pr": 485,
+      "head": "b0c0521bf345231ac1562db66ef92746828466e3",
+      "files": [
+        {
+          "path": ".github/workflows/prp-observability-p3.yml",
+          "blob": "b1a6a5d84f19ec1751dc780666f645256c4f5a0b",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p3/README.md",
+          "blob": "b728ce85992ada5cb169cfa7ae7ab15b28f05064",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p3/alertmanager.yml",
+          "blob": "489f50e267e2ec8aa8bdf5962f45adde9f1fce63",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p3/ci_alerts.py",
+          "blob": "b9611ee17fdf3a6264b3c54979810db34b9692ee",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p3/fixture.py",
+          "blob": "0384dee80ac635397b8dcc9170bfecce513773cf",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p3/rules.yml",
+          "blob": "0414b8c68e73d840f804c1899282b5eebbb9664d",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p3/source-contract.json",
+          "blob": "7dab6df72232249b2775dac6bfe2775cf4025772",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p3/unit_cases.py",
+          "blob": "f66ddc771748c905526df9eded407aabcc79a076",
+          "mode": "100644"
+        }
+      ]
+    },
+    {
+      "pr": 488,
+      "head": "c459ac4c56ebdd2be6808f9f7bac46995625714a",
+      "files": [
+        {
+          "path": ".github/workflows/prp-observability-p4-1.yml",
+          "blob": "2c7b93768bd973703bea9c02e8edd7f2a2f9556a",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p4/README.md",
+          "blob": "8221105cc6fed03ce1b8b15550e1f58f1b90202c",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p4/ci_grafana_mcp.py",
+          "blob": "e3a220f59b08d9e4aa3758facccf5c5bf5db4d9b",
+          "mode": "100644"
+        }
+      ]
+    },
+    {
+      "pr": 493,
+      "head": "fea1d7e1bd83511710e1f768e5c26b3d826f3d78",
+      "files": [
+        {
+          "path": ".github/workflows/prp-observability-p4-2.yml",
+          "blob": "63ccc70bc8b6f9929e7d1a6e4301bcd575cdccc3",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p4_2/README.md",
+          "blob": "063e835a4a9228126a4434e05d20073d801867be",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p4_2/ci_owner_gateway.py",
+          "blob": "1cd05335b71953da3fdd4bcf42759147d9420e11",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p4_2/owner_gateway.py",
+          "blob": "9898d0102fb75bf538a1eadfea5c25dbb300e826",
+          "mode": "100644"
+        }
+      ]
+    },
+    {
+      "pr": 494,
+      "head": "e99996646c78ff1fd7678675bb7b926fa4eeada6",
+      "files": [
+        {
+          "path": ".github/workflows/prp-observability-p4-3a.yml",
+          "blob": "d12826c9e3d87e184587820df0d2be809714476a",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p4_3a/README.md",
+          "blob": "6fe128c762ae713f372e564ed86e983d8d441736",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p4_3a/ci_runtime.py",
+          "blob": "d9e157d9a74ce6048aba6da073938f1096b85911",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p4_3a/runtime.py",
+          "blob": "a8442994f4e52ba6b5189d9ddeb60f0c4b019b57",
+          "mode": "100644"
+        }
+      ]
+    },
+    {
+      "pr": 515,
+      "head": "7a92c04959ae28613bf86f0abc1ddd42f6779deb",
+      "files": [
+        {
+          "path": ".github/workflows/prp-observability-p4-3b.yml",
+          "blob": "1afb81f8b11c3797cbecbe5b907f2da104232f2c",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p4_3b/README.md",
+          "blob": "b8d08dad6bc86e179b9b70310a2b24ec83584613",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p4_3b/ci_profile.py",
+          "blob": "b3f26b333ee40ddf83cb3b98d43b7e05ccca04f8",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p4_3b/materialize.py",
+          "blob": "7fa0c8276757c4dc59adafc0fc42ec298262f557",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p4_3b/profile_app.py",
+          "blob": "dd113e0ecad57552d1af5668512b48ebcaf87217",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p4_3c3/README.md",
+          "blob": "5d9c42162189580ded0bd8666b0c9563cb6a1054",
+          "mode": "100644"
+        },
+        {
+          "path": "app/observability/p4_3c3/materialize_tunnel.py",
+          "blob": "fe611ce744ab36b931459c4c7b1341a0d52c78fb",
+          "mode": "100644"
+        }
+      ]
+    },
+    {
+      "pr": 424,
+      "head": "329ca6eb024ca3486e711fabc0ad2c428cde6221",
+      "files": [
+        {
+          "path": ".github/workflows/prp-ops-snapshot-offline.yml",
+          "blob": "4b376ae43316b1bed940585433c1cca2fac1d392",
+          "mode": "100644"
+        },
+        {
+          "path": "app/deploy/systemd/prp-ops-collector-design.md",
+          "blob": "505c739318547064e8a2baf17adafd66a9d814dc",
+          "mode": "100644"
+        },
+        {
+          "path": "app/deploy/systemd/prp-ops-collector.service",
+          "blob": "68b255b4ae4db6071a04bcba9624b3e1c26f8e07",
+          "mode": "100644"
+        },
+        {
+          "path": "app/deploy/systemd/prp-ops-collector.timer",
+          "blob": "db093a083e429444eb1b7575cc2eece45c8ac964",
+          "mode": "100644"
+        },
+        {
+          "path": "app/deploy/systemd/prp-ops-mcp.service",
+          "blob": "27401a6130a7fb55a4cd30cf70e4d3fb84059f81",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/NONPRODUCTION-RUNBOOK.md",
+          "blob": "0023090ca5fbd987f5c69b00e2435fe05a51b6c1",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/README.md",
+          "blob": "f4e1dc7dafabf3abcebce1ae24ca63aa7f56024c",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/admin_grant.py",
+          "blob": "e240d16e0feedb5046a46e48744ef017a7ceb888",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/asgi_runtime.py",
+          "blob": "1a95a87820e89f6872df3cf97d4f2c929e92a14e",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/audit_store.py",
+          "blob": "6fe11792639624a4b17314c592881d1e54954ebd",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/auth_adapter.py",
+          "blob": "e901873b8ccfb1a1806c8ca85767a8c01ea87adc",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/ci_nginx_smoke.py",
+          "blob": "664d36c2557a90fc4c68524b80ee4e51979ae155",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/ci_process_smoke.py",
+          "blob": "010936117c1b73cc48faf6ab3f9a37c4e1728391",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/collector_runtime.py",
+          "blob": "d0708ea40fd2072693ebb52846576a200ae3dd19",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/http_boundary.py",
+          "blob": "19720f4377622e1535763763320e0dd980731ea9",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/mcp_adapter.py",
+          "blob": "73e24ed4b6c2b097b5b0e2125a0581f75bf4db5a",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/profile.json.example",
+          "blob": "d3f5a091ba13db01f8e7177c07873edd1a951f74",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/profile_config.py",
+          "blob": "4b20104853aad16997c70fab10755b70883e9b81",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/prp-ops-https-vhost.conf.example",
+          "blob": "130c798661d74530665b87153baba135c517dd7e",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/prp-ops-stream.conf.example",
+          "blob": "7d34d9c896d30a8bf7bd6ecdcb2e8359c6813db8",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/query_contract.py",
+          "blob": "f415a83479c1fa266d89651555ec6eaafed275c1",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/requirements-runtime.lock",
+          "blob": "9058059f4ab92c9d8c6383a6afb5c4b012908039",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/rpc_adapter.py",
+          "blob": "6e5f85c70815dec318d68a0e313498045efe7840",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/service_entry.py",
+          "blob": "a737357037ccd3302408d6ae546f037ed22cb950",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/shared_snapshot.py",
+          "blob": "2ff359eaaf05f063e66aead12321fff56b6d5c09",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/snapshot_contract.py",
+          "blob": "55dd6b7c5b2cc0cd73572854299c30ad53cd6218",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/test_admin_audit.py",
+          "blob": "c2eb0e5578bd22d00ffc15bfd2f1ff2e0defb7e6",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/test_asgi_runtime.py",
+          "blob": "483146814bea42e0e3b5cb0e20dd1d3241477e1a",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/test_auth_rpc_adapter.py",
+          "blob": "0b2a65fa56616fe31fe31b0cb59964057e549ac7",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/test_collector_runtime.py",
+          "blob": "cd8cac0615946040884730e53750db5c50023275",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/test_deployment_contract.py",
+          "blob": "4b1e23e8cbb980d4a177d2b890ebcd9f68bd55ac",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/test_http_boundary.py",
+          "blob": "3069681f8455332996ab526bc653104d5e499116",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/test_mcp_adapter.py",
+          "blob": "70cf1709fb648586d6801570ac10a0ae896a1acd",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/test_profile_runtime.py",
+          "blob": "2e6a353e2bd259cfd7769b59bbb566226006ad8b",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/test_query_contract.py",
+          "blob": "afe7cc414c3d482c151ae30ea2d0ec0390c14397",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/test_shared_snapshot.py",
+          "blob": "41fafc878f1e484490790e22ed6b30ce11a8751b",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/test_snapshot_contract.py",
+          "blob": "f0895efc70b31b9108d4ee7c4786044d63589a1c",
+          "mode": "100644"
+        }
+      ]
+    },
+    {
+      "pr": 443,
+      "head": "3e7e3afcc8fd2ee5750a76bf3ff579c9f9fe6393",
+      "files": [
+        {
+          "path": ".github/workflows/prp-ops-sdk-spike.yml",
+          "blob": "3984edbbf410fd7ee1764f1d2086906ab1390334",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/STANDARD-PRODUCT-SPIKE.md",
+          "blob": "a6a9282850938524e8fd8ba900bd3e2510a813e0",
+          "mode": "100644"
+        },
+        {
+          "path": "app/ops/sdk_spike_ci.py",
+          "blob": "aabfd47a36d5aab1de3af92225f70c4c05f89829",
+          "mode": "100644"
+        }
+      ]
+    }
+  ],
+  "scope_notes": [
+    "Historical offline evidence does not prove this candidate has passed CI or live acceptance.",
+    "No production deployment, shared runtime change, real credential or tunnel activation.",
+    "#506 owns remote command execution; #358 remains separate legacy comparison; no command execution implementation is introduced.",
+    "#424 and #443 originals are preserved unchanged; copied paths are review-only dependencies, not deployment approval.",
+    "P1 actual pilot ended early on IO pressure; P4 live identity/Tunnel and security acceptance are not established.",
+    "Historical PRs remain open until exact candidate preservation and regression evidence are verified."
+  ]
+}

@@ -1,0 +1,25 @@
+name: PRP observability upstream security comparison
+on:
+  pull_request:
+    branches:
+      - 'feat/observability-v1-consolidated-20261212'
+    paths:
+      - 'app/scripts/observability-upstream-security.py'
+      - '.github/workflows/prp-observability-upstream-security.yml'
+permissions:
+  contents: read
+jobs:
+  public-image-comparison:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        group: [prometheus, grafana, logs]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Compare public image digest and unsuppressed HIGH/CRITICAL findings
+        run: python3 app/scripts/observability-upstream-security.py ${{ matrix.group }}

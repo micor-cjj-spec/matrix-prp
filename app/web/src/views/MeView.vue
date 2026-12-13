@@ -66,6 +66,7 @@ async function logout() {
       </section>
       <section v-if="auth.user?.administrator" class="prp-me-admin">
         <span><el-icon><Collection /></el-icon> 管理员工具</span>
+        <RouterLink to="/me/observability" class="prp-inline-link"><el-icon><Monitor /></el-icon> 统一监控与运维</RouterLink>
         <RouterLink to="/me/agent-tasks" class="prp-inline-link"><el-icon><Monitor /></el-icon> OpenClaw 任务工作台</RouterLink>
         <RouterLink to="/me/codex-jobs" class="prp-inline-link"><el-icon><Tools /></el-icon> Codex 开发任务</RouterLink>
         <el-button :loading="inviting" @click="inviteFriend">生成好友邀请码</el-button>

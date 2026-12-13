@@ -1,0 +1,214 @@
+name: PRP observability P5 retention boundary
+on:
+  pull_request:
+    branches:
+      - 'feat/observability-v1-consolidated-20261212'
+    paths:
+      - '.github/workflows/prp-observability-p5-retention.yml'
+permissions:
+  contents: read
+jobs:
+  retention:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify actual 72h retention boundary and physical chunk deletion in disposable storage
+        run: |
+          set -Eeuo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          base=fb144920b0befbabcf86fbc8a38dc690a469f203
+          test "$(git rev-parse "$base:app/observability/p5/loki.yml")" = 3eeea0ff1892240b3b13415085e65ac0e55b43a9
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          git show "$base:app/observability/p5/loki.yml" > "$work/loki.yml"
+          git show "$base:app/observability/p5/projection.py" > "$work/projection.py"
+          chmod 755 "$work"
+          chmod 644 "$work/loki.yml"
+          cd "$work"
+          PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY'
+          import json,os,subprocess,time,urllib.request,urllib.parse,uuid
+          from pathlib import Path
+          from projection import project
+          def run(*args,timeout=180):
+              p=subprocess.run(args,capture_output=True,text=True,timeout=timeout)
+              if p.returncode:
+                  raise RuntimeError(args[0]+" "+args[1]+" failed: "+p.stderr[-2000:])
+              return (p.stdout+p.stderr).strip() if args[:2]==("docker","logs") else p.stdout.strip()
+          def check(v,name):
+              assert v,name
+              print("OBS_P5_RETENTION_CASE="+name+":PASS",flush=True)
+          def wait(fn,label,seconds=360):
+              end=time.monotonic()+seconds
+              last=""
+              while time.monotonic()<end:
+                  try:
+                      if fn(): return
+                  except (OSError,RuntimeError,ValueError,KeyError,AssertionError) as e:
+                      last=str(e)[:200]
+                  time.sleep(3)
+              raise AssertionError(label+" timeout "+last)
+          ref="grafana/loki@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e"
+          helper="python@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89"
+          p=Path("loki.yml").resolve()
+          conf=p.read_text()
+          assert conf.count("retention_period: 72h")==1 and conf.count("retention_enabled: true")==1
+          assert "period: 24h" in conf and "store: tsdb" in conf and "object_store: filesystem" in conf
+          run("docker","pull","--platform","linux/amd64",ref,timeout=300)
+          run("docker","pull","--platform","linux/amd64",helper,timeout=300)
+          check(run("docker","image","inspect","-f","{{.Id}}",ref)=="sha256:d19c30c3537546ddcc49f437eeb70d730e9eae7f87abeadd97fab83a1cd8844b","pinned-loki")
+          name="p5ret-"+uuid.uuid4().hex[:12]
+          vol=name+"-data"; net=name+"-net"
+          opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+          created=False; volume=False; network=False; url=""
+          def req(path,payload=None):
+              data=None if payload is None else json.dumps(payload).encode()
+              req=urllib.request.Request(url+path,data,{"Content-Type":"application/json"} if data is not None else {})
+              with opener.open(req,timeout=15) as resp:
+                  return resp.status,resp.read()
+          def start(retention):
+              global created,url
+              flags=["-compactor.retention-enabled="+str(retention).lower(),
+                     "-compactor.compaction-interval=10s","-compactor.apply-retention-interval=15s","-compactor.retention-delete-delay=10s",
+                     "-compactor.retention-delete-worker-count=2","-tsdb.shipper.resync-interval=10s",
+                     "-ingester.flush-on-shutdown=true","-ingester.checkpoint-duration=10s"]
+              run("docker","create","--name",name,"--pull","never","--network",net,"--user","65532:65532",
+                  "--read-only","--cap-drop","ALL","--security-opt","no-new-privileges","--memory","512m",
+                  "--memory-swap","512m","--cpus","0.75","--pids-limit","128",
+                  "--tmpfs","/tmp:rw,noexec,nosuid,nodev,size=32m,uid=65532,gid=65532,mode=0700",
+                  "--mount","type=volume,src="+vol+",dst=/tmp/loki,volume-nocopy",
+                  "--mount","type=bind,src="+str(p)+",dst=/etc/loki/ci.yml,readonly",
+                  ref,"-config.file=/etc/loki/ci.yml",*flags)
+              created=True
+              run("docker","start",name)
+              d=json.loads(run("docker","inspect",name))[0]
+              check(d["Image"]=="sha256:d19c30c3537546ddcc49f437eeb70d730e9eae7f87abeadd97fab83a1cd8844b"
+                    and d["Config"]["User"]=="65532:65532" and d["HostConfig"]["ReadonlyRootfs"]
+                    and not d["HostConfig"]["PortBindings"] and not d["HostConfig"]["Privileged"],"isolated-boundary-"+str(retention))
+              url="http://"+d["NetworkSettings"]["Networks"][net]["IPAddress"]+":3100"
+              wait(lambda:req("/ready")[1].strip()==b"ready","readiness",100)
+              cfg=req("/config")[1].decode()
+              print("OBS_P5_RETENTION_EFFECTIVE_CONFIG="+json.dumps([line.strip() for line in cfg.splitlines() if any(k in line for k in ("retention_enabled:","retention_period:","compaction_interval:","apply_retention_interval:","retention_delete_delay:","working_directory:","object_store:","active_index_directory:","cache_location:"))]),flush=True)
+              assert "retention_enabled: "+str(retention).lower() in cfg
+              # Loki canonicalizes its duration to 3d. Both strings denote 259200 seconds.
+              periods=[line.strip().split(":",1)[1].strip() for line in cfg.splitlines() if line.strip().startswith("retention_period:")]
+              assert periods and periods[0] in ("3d","72h","72h0m0s"),periods
+              check(True,"effective-72h-threshold-"+str(retention))
+          def stop():
+              global created
+              run("docker","stop","--time","60",name,timeout=80)
+              d=json.loads(run("docker","inspect",name))[0]
+              check(d["State"]["ExitCode"] in (0,143) and not d["State"]["OOMKilled"],"graceful-stop")
+              logs=run("docker","logs",name)
+              print("OBS_P5_STOP_WAL="+json.dumps([line for line in logs.splitlines() if any(k in line for k in ("checkpoint","WAL recovery","recovering from WAL","flushing stream","failed to apply retention"))][-40:]),flush=True)
+              run("docker","rm",name)
+              created=False
+          def chunk_paths():
+              # Filesystem chunk objects for the anonymous tenant fake, not index/metadata files.
+              code="from pathlib import Path; import json; p=Path('/state/chunks/fake'); print(json.dumps(sorted(str(x.relative_to(p)) for x in p.rglob('*') if x.is_file())))"
+              out=run("docker","run","--rm","--pull","never","--network","none","--read-only",
+                  "--user","65532:65532","--cap-drop","ALL","--security-opt","no-new-privileges",
+                  "--mount","type=volume,src="+vol+",dst=/state,readonly,volume-nocopy",helper,"python","-c",code)
+              return set(json.loads(out))
+          def checkpoint_count():
+              metrics=req("/metrics")[1].decode().splitlines()
+              def val(name):
+                  rows=[line for line in metrics if line.startswith(name+" ")]
+                  assert len(rows)==1,name
+                  return float(rows[0].split()[-1])
+              assert val("loki_ingester_checkpoint_creations_failed_total")==0
+              # Upstream PerformCheckpoint returns early for zero series, before duration Observe.
+              # Count atomically finished checkpoints, including empty ones, and require no failed creations.
+              logs=run("docker","logs",name)
+              return sum('msg="atomic checkpoint finished"' in line for line in logs.splitlines())
+          def checkpoint_after_flush(label):
+              previous=checkpoint_count()
+              wait(lambda:checkpoint_count()>=previous+2,"two completed WAL checkpoints "+label,100)
+              check(True,"wal-checkpoint-after-flush-"+label)
+          now=time.time_ns()
+          hour=3600*10**9
+          stamps={"expired":str(now-96*hour),"retained":str(now-48*hour)}
+          lines={"expired":project(b'{"service":"backend","level":"INFO","event":"startup"}'),
+                 "retained":project(b'{"service":"gateway","level":"INFO","event":"ready"}')}
+          assert all(lines.values())
+          def query(bucket):
+              qs=urllib.parse.urlencode({"query":'{job="prp-ops-synthetic",bucket="'+bucket+'"}',
+                  "start":str(now-120*hour),"end":str(time.time_ns()),"limit":"100"})
+              status,body=req("/loki/api/v1/query_range?"+qs)
+              doc=json.loads(body); assert status==200 and doc["status"]=="success"
+              return [tuple(x) for stream in doc["data"]["result"] for x in stream["values"]]
+          def push(bucket):
+              status,_=req("/loki/api/v1/push",{"streams":[{"stream":{"job":"prp-ops-synthetic","bucket":bucket},
+                  "values":[[stamps[bucket],lines[bucket]]]}]})
+              check(status==204,"accepted-"+bucket)
+              check(req("/flush",{})[0] in (200,204),"flush-"+bucket)
+          try:
+              run("docker","volume","create",vol); volume=True
+              run("docker","run","--rm","--pull","never","--network","none","--user","0:0","--cap-drop","ALL",
+                  "--cap-add","CHOWN","--security-opt","no-new-privileges",
+                  "--mount","type=volume,src="+vol+",dst=/state,volume-nocopy",helper,"python","-c",
+                  "import os; os.chmod('/state',0o700); os.chown('/state',65532,65532)")
+              run("docker","network","create","--internal",net); network=True
+              check(json.loads(run("docker","network","inspect",net))[0]["Internal"],"internal-network")
+              start(False)
+              initial=chunk_paths()
+              check(not initial,"empty-initial-chunk-store")
+              push("expired")
+              wait(lambda:bool(chunk_paths()-initial),"expired chunk persisted",100)
+              old=chunk_paths()-initial
+              push("retained")
+              wait(lambda:bool(chunk_paths()-old),"retained chunk persisted",100)
+              new=chunk_paths()-old
+              check(bool(old) and bool(new) and old.isdisjoint(new),"distinct-physical-chunks")
+              for b in stamps:
+                  wait(lambda:query(b)==[(stamps[b],lines[b])],"seed query "+b,100)
+              checkpoint_after_flush("seed")
+              stop()
+              # Control: both rows must survive container recreation with deletion disabled.
+              start(False)
+              for b in stamps:
+                  wait(lambda:query(b)==[(stamps[b],lines[b])],"persisted pre-retention "+b,120)
+                  check(True,"pre-retention-persisted-"+b)
+              check(old|new<=chunk_paths(),"pre-retention-physical-chunks")
+              checkpoint_after_flush("pre-retention-recreate")
+              stop()
+              # Original 72h limit is unchanged. Only compactor scheduling is accelerated.
+              start(True)
+              def retention_diagnostic():
+                  paths=chunk_paths()
+                  metrics=req("/metrics")[1].decode()
+                  values=[line for line in metrics.splitlines() if not line.startswith("#") and ("compactor" in line or "shipper" in line) and any(k in line for k in ("running","retention","marked","deleted","sweeper","upload","compact_tables"))]
+                  print("OBS_P5_RETENTION_PROGRESS="+json.dumps({"old_remaining":len(old&paths),"fresh_remaining":len(new&paths),"metrics":values[:100]}),flush=True)
+                  return not (old&paths) and new<=paths
+              end=time.monotonic()+720
+              while time.monotonic()<end:
+                  if retention_diagnostic(): break
+                  time.sleep(20)
+              else: raise AssertionError("expired chunk swept; fresh chunk preserved timeout")
+              check(True,"expired-physical-chunks-deleted")
+              wait(lambda:query("expired")==[] and query("retained")==[(stamps["retained"],lines["retained"])],
+                   "expired absent and fresh unchanged",180)
+              check(True,"72h-query-boundary")
+              checkpoint_after_flush("post-retention")
+              check(chunk_paths()==new,"exact-post-retention-chunk-inventory")
+              stop()
+              start(True)
+              wait(lambda:query("expired")==[] and query("retained")==[(stamps["retained"],lines["retained"])],
+                   "retention durable across recreation",120)
+              check(chunk_paths()==new,"72h-physical-boundary-after-recreate")
+              print("OBS_P5_RETENTION=PASS; SYNTHETIC_BACKDATED; ACTUAL_72H_THRESHOLD; ACCELERATED_COMPACTOR_ONLY",flush=True)
+          except Exception:
+              if created:
+                  print(run("docker","logs","--tail","200",name)[-20000:])
+                  try:
+                      print("OBS_P5_RETENTION_FINAL_STATE="+json.dumps({"old_remaining":len(old&chunk_paths()),"new_remaining":len(new&chunk_paths()),"unexpected_chunk_count":len(chunk_paths()-(old|new)),"expired_query":query("expired"),"retained_query":query("retained")}),flush=True)
+                  except Exception as diag: print("OBS_P5_RETENTION_DIAGNOSTIC_ERROR="+str(diag)[:300],flush=True)
+              raise
+          finally:
+              if created: run("docker","rm","-fv",name)
+              if network: run("docker","network","rm",net)
+              if volume: run("docker","volume","rm",vol)
+          PY

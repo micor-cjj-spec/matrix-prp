@@ -1,0 +1,183 @@
+name: PRP Alloy stable security rebuild
+on:
+  pull_request:
+    branches:
+      - 'spike/observability-residual-reachability-450-20261213'
+    paths:
+      - '.github/workflows/prp-observability-alloy-patch.yml'
+permissions:
+  contents: read
+jobs:
+  build-regress:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Rebuild exact stable upstream with fixed OTel modules
+        run: |
+          set -Eeuo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          git init -q "$work/src"
+          git -C "$work/src" fetch --depth=1 https://github.com/grafana/alloy.git refs/tags/v1.22.1
+          git -C "$work/src" checkout --detach FETCH_HEAD
+          test "$(git -C "$work/src" rev-parse HEAD)" = 0fa97b293b92927a6003e28ad6643b4ad3cf614f
+          cd "$work/src"
+          mkdir -m 0755 "$RUNNER_TEMP/obs-alloy-evidence"
+          # Backport only the upstream HTTP keepalive API migration and its matching tests.
+          git fetch --depth=1 https://github.com/grafana/alloy.git refs/tags/v1.23.0-rc.0
+          git rev-parse FETCH_HEAD > "$RUNNER_TEMP/obs-alloy-evidence/compat-upstream-commit.txt"
+          while read -r old new path; do
+            test "$(git hash-object "$path")" = "$old"
+            test "$(git rev-parse "FETCH_HEAD:$path")" = "$new"
+            git show "FETCH_HEAD:$path" > "$path"
+            test "$(git hash-object "$path")" = "$new"
+          done <<'FILES'
+          83dd1d6fe934cac67a2a25e05fd0cdcc421736d1 9111706d9bd11ade6da13af6d3f265fcb82c00e2 internal/component/otelcol/config_http.go
+          3dfaafeb5861c1f9571498ee16a298def99e900a aef94e1e2e20f6a6057f269ba99ef6a3811f68cc internal/component/otelcol/exporter/datadog/config/config_datadog.go
+          adc4b891040466ea8d517c98138fe7b68a9ddabf c5aea3d71987932814dbc190b7922ed1699c5baf internal/component/otelcol/config_http_test.go
+          5f3d10e7ef33561391defd650bba174d1ce3eb87 dad0ea7cf32f0ca7a90d2edb3b667deb23418bb2 internal/component/otelcol/exporter/splunkhec/config/splunkhec.go
+          56bcb2b6bb4b35932ad94373b6a2fa8197089a9a 2ebb68e5ddf9359ee4c391f4fea167e5f1d34fe7 internal/converter/internal/otelcolconvert/converter_datadogexporter.go
+          e76f7716a8ccc79134046d386d02898cf09ed1dc e39dcc0fb3984a189e38260c283af047566075f0 internal/converter/internal/otelcolconvert/converter_faroexporter.go
+          99c6e25cc3c22648391c48517193175155a798c7 c5ce8b5fd9366a1292c2e85e309b5eca4ddbc6af internal/converter/internal/otelcolconvert/converter_otlphttpexporter.go
+          3a0da484c09da7db7fa4f4445fa76e99c1700ab9 7219d00d2342f1ddc396c4302eae305d33c10250 internal/converter/internal/otelcolconvert/converter_otlpreceiver.go
+          97c993b5b61a584232fc0c4e92e4f8ef6e68597a 6183baadea115beddd69a8743f534024698c415e internal/converter/internal/otelcolconvert/converter_splunkhecexporter.go
+          49f218d4364551ef34614bb5631bf5685ebfa071 f6c2c2d2ab90a84d88a65d8cfec33fbb25c76653 internal/converter/internal/otelcolconvert/testdata/splunkhec.yaml
+          FILES
+          # Upstream fixture uses nested keepalive; expected Alloy output must remain unchanged.
+          test "$(git hash-object internal/converter/internal/otelcolconvert/testdata/splunkhec.alloy)" = 17b136ba937c1f2430d3e147f6e74af89e19527c
+          test "$(git rev-parse FETCH_HEAD:internal/converter/internal/otelcolconvert/testdata/splunkhec.alloy)" = 17b136ba937c1f2430d3e147f6e74af89e19527c
+          # Keep the stable queue storage API: only the HTTP keepalive migration is backported.
+          python3 - <<'COMPAT'
+          from pathlib import Path
+          for name in ('datadogexporter','faroexporter','otlphttpexporter','splunkhecexporter'):
+              p=Path('internal/converter/internal/otelcolconvert/converter_'+name+'.go')
+              s=p.read_text(); old='state.LookupExtension(queue.StorageID.Get().ComponentID())'
+              assert s.count(old)==1,p
+              p.write_text(s.replace(old,'state.LookupExtension(*queue.StorageID)'))
+          COMPAT
+          git diff -- internal/component/otelcol/config_http.go internal/component/otelcol/config_http_test.go internal/component/otelcol/exporter/datadog/config/config_datadog.go internal/component/otelcol/exporter/splunkhec/config/splunkhec.go internal/converter/internal/otelcolconvert/converter_datadogexporter.go internal/converter/internal/otelcolconvert/converter_faroexporter.go internal/converter/internal/otelcolconvert/converter_otlphttpexporter.go internal/converter/internal/otelcolconvert/converter_otlpreceiver.go internal/converter/internal/otelcolconvert/converter_splunkhecexporter.go internal/converter/internal/otelcolconvert/testdata/splunkhec.yaml > "$RUNNER_TEMP/obs-alloy-evidence/http-compat.patch"
+          test "$(git diff --name-only | wc -l)" = 10
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("Dockerfile")
+          s=p.read_text()
+          anchor="COPY --from=ui-build /ui/dist /src/alloy/internal/web/ui/dist"
+          assert s.count(anchor)==1
+          # Preserve the official full UI and build tags. Use checksum-verified Go modules.
+          block="""ENV GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org GOTOOLCHAIN=go1.27.5
+          RUN mkdir /patch-evidence && go version && test "$(go env GOVERSION)" = go1.27.5 \\
+              && go list -m all > /patch-evidence/root-before.txt \\
+              && (cd collector && go list -m all) > /patch-evidence/collector-before.txt \\
+              && go get go.opentelemetry.io/collector/config/configgrpc@v1.71.0 go.opentelemetry.io/collector/config/confighttp@v1.71.0 \\
+              && go mod tidy && go mod verify \\
+              && (cd collector && go get go.opentelemetry.io/collector/config/configgrpc@v1.71.0 go.opentelemetry.io/collector/config/confighttp@v1.71.0 && go mod tidy && go mod verify) \\
+              && go list -m all > /patch-evidence/root-after.txt \\
+              && (cd collector && go list -m all) > /patch-evidence/collector-after.txt \\
+              && git diff -- go.mod go.sum collector/go.mod collector/go.sum > /patch-evidence/dependencies.patch \\
+              && test -z "$(git diff --name-only -- . ':!go.mod' ':!go.sum' ':!collector/go.mod' ':!collector/go.sum' ':!internal/component/otelcol/config_http.go' ':!internal/component/otelcol/config_http_test.go' ':!internal/component/otelcol/exporter/datadog/config/config_datadog.go' ':!internal/component/otelcol/exporter/splunkhec/config/splunkhec.go' ':!internal/converter/internal/otelcolconvert/converter_datadogexporter.go' ':!internal/converter/internal/otelcolconvert/converter_faroexporter.go' ':!internal/converter/internal/otelcolconvert/converter_otlphttpexporter.go' ':!internal/converter/internal/otelcolconvert/converter_otlpreceiver.go' ':!internal/converter/internal/otelcolconvert/converter_splunkhecexporter.go' ':!internal/converter/internal/otelcolconvert/testdata/splunkhec.yaml')"
+          """
+          assert s.count("###\n\nFROM docker.io/library/ubuntu:")==1
+          s=s.split("###\n\nFROM docker.io/library/ubuntu:",1)[0]
+          s=s.replace(anchor,block+anchor)
+          # Use tracked generated collector source rather than regenerate and overwrite module locks.
+          anchor2="SKIP_UI_BUILD=1 \\"
+          assert s.count(anchor2)==1
+          s=s.replace(anchor2,"SKIP_CODE_GENERATION=1 SKIP_UI_BUILD=1 \\")
+          s+="""
+          RUN --mount=type=cache,target=/root/.cache/go-build --mount=type=cache,target=/go/pkg/mod go test -mod=readonly ./internal/component/otelcol ./internal/component/otelcol/exporter/datadog/config ./internal/component/otelcol/exporter/splunkhec/config ./internal/converter/internal/otelcolconvert
+          RUN go version -m /src/alloy/build/alloy > /patch-evidence/buildinfo.txt && \\
+              grep -E 'go.opentelemetry.io/collector/config/configgrpc[[:space:]]+v1.71.0' /patch-evidence/buildinfo.txt && \\
+              grep -E 'go.opentelemetry.io/collector/config/confighttp[[:space:]]+v1.71.0' /patch-evidence/buildinfo.txt && \\
+              cp /src/alloy/go.mod /patch-evidence/root.go.mod && cp /src/alloy/go.sum /patch-evidence/root.go.sum && \\
+              cp /src/alloy/collector/go.mod /patch-evidence/collector.go.mod && cp /src/alloy/collector/go.sum /patch-evidence/collector.go.sum
+          FROM scratch AS output
+          COPY --from=build /src/alloy/build/alloy /alloy
+          COPY --from=build /patch-evidence /evidence
+          """
+          Path("Dockerfile.patch").write_text(s)
+          PY
+          # Build only the upstream binary, without recreating unrelated runtime OS layers.
+          docker buildx build --platform linux/amd64 --target output --build-arg VERSION=v1.22.1-prp-otel1 -f Dockerfile.patch --output "type=local,dest=$work/out" .
+          test -s "$work/out/alloy"
+          cp "$work/out/evidence/"* "$RUNNER_TEMP/obs-alloy-evidence/"
+          cp Dockerfile.patch "$RUNNER_TEMP/obs-alloy-evidence/build.Dockerfile"
+          (cd "$work/out" && sha256sum alloy) | tee "$RUNNER_TEMP/obs-alloy-evidence/binary.sha256"
+          ref=grafana/alloy@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9
+          docker pull --platform linux/amd64 "$ref"
+          test "$(docker image inspect -f '{{.Id}}' "$ref")" = sha256:62e4d44f0ed5eb106d9110cba3c00f56739b7f4a7fc57e0d73465adf640340fa
+          mkdir "$work/image"
+          cp "$work/out/alloy" "$work/image/alloy"
+          printf 'FROM %s\nCOPY --chmod=755 --chown=473:473 alloy /bin/alloy\nLABEL org.opencontainers.image.version="1.22.1-prp-otel1"\n' "$ref" > "$work/image/Dockerfile"
+          docker build --network none --pull=false -t obs-alloy-patch:ci "$work/image"
+          echo "OBS_ALLOY_PATCH_ID=$(docker image inspect -f '{{.Id}}' obs-alloy-patch:ci)" >> "$GITHUB_ENV"
+          docker run --rm --network none --user 65532:65532 --cap-drop ALL --security-opt no-new-privileges obs-alloy-patch:ci --version
+      - name: Scan same rebuilt image without exceptions
+        run: |
+          set -Eeuo pipefail
+          test "$(docker image inspect -f '{{.Id}}' obs-alloy-patch:ci)" = "$OBS_ALLOY_PATCH_ID"
+          work="$RUNNER_TEMP/obs-alloy-evidence"
+          docker save obs-alloy-patch:ci -o "$work/image.tar"
+          chmod 644 "$work/image.tar"
+          (cd "$work" && sha256sum image.tar > image.sha256 && cat image.sha256)
+          scanner=ghcr.io/aquasecurity/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+          docker pull --platform linux/amd64 "$scanner"
+          docker run --rm --cap-drop ALL --security-opt no-new-privileges --mount "type=bind,src=$work/image.tar,dst=/image.tar,readonly" "$scanner" image --input /image.tar --scanners vuln --severity HIGH,CRITICAL --ignorefile /dev/null --format json --timeout 10m --exit-code 0 > "$work/report.json"
+          python3 - "$work/report.json" <<'PY'
+          import json,sys
+          targets=json.load(open(sys.argv[1]))["Results"]
+          assert targets
+          rows=[(r["Target"],v["VulnerabilityID"],v["PkgName"],v["Severity"]) for r in targets for v in r.get("Vulnerabilities") or []]
+          for row in rows: print("OBS_ALLOY_PATCH_FINDING="+json.dumps(row))
+          print("OBS_ALLOY_PATCH_HIGH_CRITICAL="+str(len(rows)))
+          assert not rows
+          PY
+      - name: Original P5 pipeline against exact scanned Alloy
+        run: |
+          set -Eeuo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          git archive fb144920b0befbabcf86fbc8a38dc690a469f203 app/observability/p5 | tar -x -C "$work"
+          cd "$work/app/observability/p5"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          p=Path("ci_logs.py")
+          s=p.read_text()
+          def rep(a,b):
+              global s
+              assert s.count(a)==1,a
+              s=s.replace(a,b)
+          rep("grafana/alloy@sha256:74a1164f67d9ca7aa08e2d83cbe757bfcc1347376f89b90ac41ab1b668881ee9","obs-alloy-patch:ci")
+          rep("sha256:62e4d44f0ed5eb106d9110cba3c00f56739b7f4a7fc57e0d73465adf640340fa",os.environ["OBS_ALLOY_PATCH_ID"])
+          # Local derived image is not a registry digest; adapt only its pull/identity checks.
+          anchor='                run("docker", "pull", "--platform", "linux/amd64", tag, timeout=300)'
+          rep(anchor,'                if kind=="alloy":\n                    image=json.loads(run("docker","image","inspect",tag))[0]\n                    check(image["Os"]=="linux" and image["Architecture"]=="amd64" and image["Id"]==IMAGE_IDS[kind],"resolved-local-scanned-alloy")\n                    refs[kind]=image["Id"]\n                    continue\n'+anchor)
+          compile(s,str(p),"exec")
+          print("OBS_ALLOY_P5_ORIGINAL_SCOPE=synthetic")
+          p.write_text(s)
+          PY
+          python3 ci_logs.py
+          echo "OBS_ALLOY_PATCH_P5=PASS|$OBS_ALLOY_PATCH_ID"
+          cd "$RUNNER_TEMP/obs-alloy-evidence"
+          sha256sum -c image.sha256
+          docker image rm obs-alloy-patch:ci
+          docker load -i image.tar
+          test "$(docker image inspect -f '{{.Id}}' obs-alloy-patch:ci)" = "$OBS_ALLOY_PATCH_ID"
+          python3 - <<'PY'
+          import json,os
+          from pathlib import Path
+          Path("acceptance.json").write_text(json.dumps({"image_config_id":os.environ["OBS_ALLOY_PATCH_ID"],"workflow_sha":os.environ["GITHUB_SHA"],"run_id":os.environ["GITHUB_RUN_ID"],"run_attempt":os.environ["GITHUB_RUN_ATTEMPT"],"scope":"CI_ONLY","p5":"PASS","high_critical":0},indent=2)+"\n")
+          PY
+          echo "OBS_ALLOY_ARCHIVE_RELOAD=PASS"
+      - name: Retain exact scanned and tested Alloy image
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: obs-alloy-tested-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/obs-alloy-evidence/
+          if-no-files-found: error
+          retention-days: 14
