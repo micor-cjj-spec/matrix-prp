@@ -2,7 +2,7 @@
   "schema": "prp.observability.acceptance-evidence.v1",
   "scope": "CI_ONLY_NOT_DEPLOYMENT_AUTHORIZATION",
   "canonical_source": "fb144920b0befbabcf86fbc8a38dc690a469f203",
-  "as_of": "2026-12-13T04:53:21Z",
+  "as_of": "2026-12-13T05:05:49Z",
   "status": "BLOCKED",
   "evidence": {
     "grafana": {
@@ -49,16 +49,30 @@
       "checkpoint_acceleration_ci_only": true
     },
     "alloy": {
-      "status": "PENDING",
+      "status": "PASS",
       "pr": 562,
       "head": "1437b71702236af7fc2ea5274d45a97ecda38f86",
       "run": 49067537342,
-      "artifact": null,
+      "artifact": 16657224699,
       "registry_manifest": null,
       "previous_failed_run": 49064601309,
       "previous_failure": "Splunk HEC converter input fixture rejected flat max_idle_conns by updated OTel; upstream nested keepalive fixture backported, identical golden output retained",
       "fixture_blob": "f6c2c2d2ab90a84d88a65d8cfec33fbb25c76653",
-      "unchanged_golden_blob": "17b136ba937c1f2430d3e147f6e74af89e19527c"
+      "unchanged_golden_blob": "17b136ba937c1f2430d3e147f6e74af89e19527c",
+      "artifact_name": "obs-alloy-tested-49067537342-1",
+      "artifact_size": 414051052,
+      "artifact_sha256": "dbc63db54855ba78388ff6438116cda0b02f0a5741d64e0860e05aa3c7be5127",
+      "checkout": "4a0251fe6a810e457a565e9e1cf4dc80e7b034dc",
+      "image_tar_sha256": "0a79812bad722c47bfed6b4cfd6867b5c60d23a8b212a2b65f8b6e27d993dfad",
+      "image_config": "sha256:95c2f218b2226c76960529804530637af61626f850092b5c7677c0cf5e295ccf",
+      "binary_sha256": "67887fcc4f82689d49bd591b1ea03921ec5bef8a5d496e05d56bbe279fea7f0e",
+      "expires_at": "2026-12-27T05:04:57Z",
+      "reported_high_critical": 0,
+      "archive_reload": "PASS",
+      "p5": "PASS",
+      "upstream_version": "1.22.1",
+      "fixed_otel_modules": "v1.71.0",
+      "focused_go_test_packages": 4
     },
     "p6": {
       "status": "PASS_SYNTHETIC_BROWSER",
@@ -79,16 +93,16 @@
       ]
     },
     "alloy_durability": {
-      "status": "PENDING_ACCEPTED_ARTIFACT",
+      "status": "PENDING_EXECUTION",
       "workflow": ".github/workflows/prp-observability-patched-alloy-durability.yml",
       "workflow_blob": "b5d249b119957fd6127df18c5ee4f50650e2cc46",
       "prepared_commit": "63f915aed1647fc52b2512520f5c570aa875c5df",
       "scope": "Exact retained image, original P5 projection, persistent named volume recreate, no lost or duplicate rows; not actual host acceptance",
-      "artifact": null
+      "artifact": 16657224699
     }
   },
   "remaining": [
-    "Alloy rebuild, scan, P5 and archive verification; rerun persistent named-volume recreation using the accepted patched Alloy bytes, not the previously tested vulnerable stable image",
+    "Exact accepted patched Alloy persistent named-volume recreation; independent ZIP/tar/config/receipt replay",
     "Review/preserve accepted image bytes before artifact expiry; no registry manifest for derived images yet",
     "Integrate final reviewed configuration and source into formal candidate; exact-head full regression",
     "Independent P4 review and live issuer/client/subject/audience/Tunnel; Owner fixed-query gateway mandatory, native offset strict boundary not established",
