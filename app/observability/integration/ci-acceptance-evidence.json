@@ -2,7 +2,7 @@
   "schema": "prp.observability.acceptance-evidence.v1",
   "scope": "CI_ONLY_NOT_DEPLOYMENT_AUTHORIZATION",
   "canonical_source": "fb144920b0befbabcf86fbc8a38dc690a469f203",
-  "as_of": "2026-12-13T04:03:42Z",
+  "as_of": "2026-12-13T04:36:33Z",
   "status": "BLOCKED",
   "evidence": {
     "grafana": {
@@ -45,10 +45,14 @@
     "alloy": {
       "status": "PENDING",
       "pr": 562,
-      "head": "7767fd876f302f8819c354b41877c65cec35ea79",
-      "run": 49064601309,
+      "head": "1437b71702236af7fc2ea5274d45a97ecda38f86",
+      "run": 49067537342,
       "artifact": null,
-      "registry_manifest": null
+      "registry_manifest": null,
+      "previous_failed_run": 49064601309,
+      "previous_failure": "Splunk HEC converter input fixture rejected flat max_idle_conns by updated OTel; upstream nested keepalive fixture backported, identical golden output retained",
+      "fixture_blob": "f6c2c2d2ab90a84d88a65d8cfec33fbb25c76653",
+      "unchanged_golden_blob": "17b136ba937c1f2430d3e147f6e74af89e19527c"
     },
     "p6": {
       "status": "PASS_SYNTHETIC_BROWSER",
