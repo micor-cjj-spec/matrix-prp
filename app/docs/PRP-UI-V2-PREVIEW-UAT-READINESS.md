@@ -1,5 +1,8 @@
 # UI V2 Preview / Physical-iPhone UAT — operator handoff (NO DEPLOY)
 
+> **2026-12-13 当前适用说明（历史 UAT 清单保全）：** UI V2 源码已通过 #454 集成 main，#262 仍承担独立发布／真实设备验收。本文下列 #366/#367、旧 main/dev 与独立预览拓扑均是历史背景，不是现行部署建议。复用已经批准的统一测试环境时，须先由环境负责人确认当前镜像、身份隔离、数据范围和回退证据；不得仅为满足旧清单另建环境。实际 iPhone Safari/PWA G1/G2 仍须以当前精确候选的真实回执为准，不能从 CI 或历史文档推断完成。#306 已归档，#354 是未启用的来源门禁评审提案；不要把未启用的 dev-only 规则当作现行保护。正式源码合并与生产发布分别按已采用治理处理。保留所有原 G1/G2 测试项及历史证据，不作任何主机或发布操作。
+
+
 **State: BLOCKED / NO-GO.** This is a one-file review artifact for [UI V2 release gate #262](https://github.com/micor-cjj-spec/matrix-prp/issues/262). It creates **no** host, URL, database, credential, GitHub environment, rule, service or production release. Do not mistake a synthetic CI run or a filled checklist for an actual installation or authorization.
 
 ## 1. Which code is under review?
