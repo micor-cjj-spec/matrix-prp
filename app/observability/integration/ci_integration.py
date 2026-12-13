@@ -272,8 +272,14 @@ def main():
             for i, expr in enumerate(exprs):
                 eventually(lambda: nonempty(expr),"dashboard query "+str(i+1))
                 check(True,"dashboard-query-"+str(i+1))
-            check(scalar('sum(rate(http_server_requests_seconds_count{job="p2-app"}[2m]))')>0 and
-                  scalar('sum(rate(http_server_requests_seconds_count{job="p2-keycloak"}[2m]))')>0,
+            # Both jobs must have enough independent scrape samples for rate().
+            # Keep the original positive, single-series assertions; bound readiness by the existing timeout.
+            app_rate = 'sum(rate(http_server_requests_seconds_count{job="p2-app"}[2m]))'
+            keycloak_rate = 'sum(rate(http_server_requests_seconds_count{job="p2-keycloak"}[2m]))'
+            eventually(lambda: nonempty(app_rate) and nonempty(keycloak_rate) and
+                       scalar(app_rate)>0 and scalar(keycloak_rate)>0,
+                       "both independent HTTP rates ready")
+            check(scalar(app_rate)>0 and scalar(keycloak_rate)>0,
                   "app-keycloak-http-rate-isolated")
             rows=query('{job=~"p2-.*|http_health"}')
             keys=[json.dumps(x["metric"],sort_keys=True) for x in rows]
