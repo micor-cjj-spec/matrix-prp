@@ -29,6 +29,7 @@ import org.springframework.web.server.ResponseStatusException;
 public final class PersonalOsPlanningAdviceService {
     private static final long TTL_MILLIS = 180_000;
     private static final int MAX_PENDING = 1024;
+    private static final int MAX_PENDING_PER_OWNER = 64;
     private static final int MAX_SNAPSHOT_CHARS = 12_000;
     private static final int MAX_RESPONSE_CHARS = 8_000;
     private static final int OUTPUT_TOKENS = 700;
@@ -67,7 +68,7 @@ public final class PersonalOsPlanningAdviceService {
     private final int globalRequests;
     private final long globalTokens;
     private final PersonalOsGrantRegistry<Grant> grants = new PersonalOsGrantRegistry<>(
-        MAX_PENDING, Grant::expiresAtMillis, System::currentTimeMillis);
+        MAX_PENDING, MAX_PENDING_PER_OWNER, Grant::userId, Grant::expiresAtMillis, System::currentTimeMillis);
 
     public PersonalOsPlanningAdviceService(
         PersonalOsPlanningPreviewService previewService, AiSettingsService settings,

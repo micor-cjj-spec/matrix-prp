@@ -206,7 +206,7 @@ class PersonalOsChatExtractionServiceTest {
 
     @Test void actualServiceConcurrentPreviewAndConfirmationRespectCapacity() throws Exception {
         var first = service.preview(CONV,91L);
-        for (int i=1; i<1023; i++) service.preview(CONV,91L);
+        for (int i=1; i<63; i++) service.preview(CONV,91L);
         var ready = new CountDownLatch(2);
         var start = new CountDownLatch(1);
         var pool = Executors.newFixedThreadPool(2);
@@ -240,6 +240,11 @@ class PersonalOsChatExtractionServiceTest {
         assertThatThrownBy(() -> service.preview(CONV,91L))
             .isInstanceOfSatisfying(ResponseStatusException.class, ex ->
                 assertThat(ex.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS));
+        as(8);
+        when(store.owns(8L,CONV)).thenReturn(true);
+        when(store.messages(8L,CONV,92L,1)).thenReturn(List.of(new AiStore.Message(91L,"user",TEXT,LocalDateTime.now())));
+        when(settings.selection(8L)).thenReturn(new AiSettingsStore.Selection("deepseek","deepseek-chat"));
+        assertThat(service.preview(CONV,91L)).isNotNull();
         verifyNoInteractions(gateway);
     }
 

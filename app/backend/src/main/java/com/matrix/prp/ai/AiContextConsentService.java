@@ -20,6 +20,7 @@ import org.springframework.web.server.ResponseStatusException;
 public class AiContextConsentService {
     private static final long TTL_MILLIS = 3 * 60_000L;
     private static final int MAX_PENDING = 2048;
+    private static final int MAX_PENDING_PER_OWNER = 64;
     public record Prepared(String previewId, List<String> scopes, LocalDate date, Map<String,Object> data) {}
     public record Confirmed(String contextToken, List<String> scopes) {}
     private record Grant(long userId, AiContextService.Snapshot snapshot,
@@ -28,7 +29,7 @@ public class AiContextConsentService {
     private final AiContextService context;
     private final AiSettingsService settings;
     private final PersonalOsGrantRegistry<Grant> grants = new PersonalOsGrantRegistry<>(
-        MAX_PENDING, Grant::expiresAt, System::currentTimeMillis);
+        MAX_PENDING, MAX_PENDING_PER_OWNER, Grant::userId, Grant::expiresAt, System::currentTimeMillis);
 
     public AiContextConsentService(AiContextService context, AiSettingsService settings) {
         this.context = context; this.settings = settings;

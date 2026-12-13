@@ -8,15 +8,17 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
 
 class PersonalOsGrantRegistryTest {
-    record Grant(long expires) {}
+    record Grant(long owner, long expires) {
+        Grant(long expires) { this(7, expires); }
+    }
     final AtomicLong now = new AtomicLong(100);
     PersonalOsGrantRegistry<Grant> registry(int capacity) {
-        return new PersonalOsGrantRegistry<>(capacity, Grant::expires, now::get);
+        return new PersonalOsGrantRegistry<>(capacity, Math.min(64,capacity), Grant::owner, Grant::expires, now::get);
     }
 
     @Test void concurrentPreviewsCannotExceedCapacity() throws Exception {
         try (var grants=registry(1024)) {
-            for(int i=0;i<1023;i++) assertTrue(grants.putPreview("seed-"+i,new Grant(200)));
+            for(int i=0;i<1023;i++) assertTrue(grants.putPreview("seed-"+i,new Grant(i+100,200)));
             var ready=new CountDownLatch(2);
             var start=new CountDownLatch(1);
             var pool=Executors.newFixedThreadPool(2);
@@ -30,6 +32,22 @@ class PersonalOsGrantRegistryTest {
                 assertNotEquals(a.get(5,TimeUnit.SECONDS),b.get(5,TimeUnit.SECONDS));
                 assertEquals(1024,grants.size());
             } finally {start.countDown();pool.shutdownNow();}
+        }
+    }
+
+    @Test void ownerCapPreservesOtherOwnersAndCountsApprovedUntilExpiry() {
+        try(var grants=registry(1024)) {
+            var first=new Grant(7,200);
+            assertTrue(grants.putPreview("first",first));
+            for(int i=1;i<64;i++) assertTrue(grants.putPreview("seed-"+i,new Grant(7,200)));
+            assertTrue(grants.approve("first","approved",first));
+            assertFalse(grants.putPreview("overflow",new Grant(7,300)));
+            assertTrue(grants.putPreview("other",new Grant(8,300)));
+            assertTrue(grants.consume("approved",first));
+            assertTrue(grants.putPreview("replacement",new Grant(7,200)));
+            now.set(200);
+            assertTrue(grants.putPreview("after-expiry",new Grant(7,300)));
+            assertEquals(2,grants.size());
         }
     }
 
