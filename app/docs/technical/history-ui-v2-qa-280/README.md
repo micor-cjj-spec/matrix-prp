@@ -22,10 +22,12 @@ Original 99c04a5a2a57d6007f32b1c7c92c9c5614062599; baseline 7935b58884c86fffbf08
 | `app/scripts/ui_v2_browser_smoke.py` | `8b3e816828f39a67cf6617ffbed178e92f602a26` | `app/docs/technical/history-ui-v2-qa-280/app/scripts/ui_v2_browser_smoke.py.example` |
 | `app/web/package.json` | `722e7417141c9f0c1a68ec762707906e15b3d4bb` | `exact in main` |
 | `app/web/src/layouts/AppLayout.vue` | `9e80f4f9f52c31cf5ece2c9c07efaafc3e6ff7d9` | `app/docs/technical/history-ui-v2-qa-280/app/web/src/layouts/AppLayout.vue.example` |
-| `app/web/src/main.ts` | `ac33c1bcdcf4c18729bce9b082aa21e951bf11f3` | `app/docs/technical/history-ui-v2-qa-280/app/web/src/main.ts.example` |
+| `app/web/src/main.ts` | `ac33c1bcdcf4c18729bce9b082aa21e951bf11f3` | `app/docs/technical/history-ui-v2-qa-280/app/web/src/main.ts.example.b64` (base64 of original UTF-8 bytes) |
 | `app/web/src/styles/quiet-intelligence-modules-v2.css` | `e84f8915a58b8a83bd900aefc6fa73010f71e3f9` | `exact in main` |
 | `app/web/src/styles/quiet-intelligence-v2.css` | `0ff28d92065e64a4f0a5c9674c8f24c4aa0df56d` | `app/docs/technical/history-ui-v2-qa-280/app/web/src/styles/quiet-intelligence-v2.css.example` |
 | `app/web/src/views/AppsView.vue` | `07bbe4c447718ed29dd785caa2f1a0239097faf0` | `exact in main` |
 | `app/web/src/views/DashboardView.vue` | `c5ff45d64b1ed71ab7e312879a549bbe51205b6c` | `app/docs/technical/history-ui-v2-qa-280/app/web/src/views/DashboardView.vue.example` |
 | `app/web/src/views/LearningView.vue` | `1be8a0f5eafeffd23ab1f4078cc96c6b149255fe` | `exact in main` |
 | `app/web/src/views/WellnessView.vue` | `77bc10125f6f92e3e99c261141dc00247f8710b8` | `app/docs/technical/history-ui-v2-qa-280/app/web/src/views/WellnessView.vue.example` |
+
+The historical `main.ts` blob has a terminal blank line. Its UTF-8 source is now encoded as base64 (decode with `base64 -d` into a separate review location); original Git blob ac33c1bcdcf4c18729bce9b082aa21e951bf11f3 remains in the retained parent. This avoids `git diff --check` failure without disabling the check.
