@@ -14,4 +14,4 @@ jobs:
           persist-credentials: false
       - name: Existing signatures and transactional replay rehearsal
         working-directory: app/scripts
-        run: python3 -m unittest -v test_staging_authenticated_receipts test_staging_receipt_replay_rehearsal test_staging_receipt_replay_adapter
+        run: python3 -m unittest -v test_staging_authenticated_receipts test_staging_receipt_replay_rehearsal test_staging_receipt_replay_adapter test_staging_signer_manifest_rehearsal
