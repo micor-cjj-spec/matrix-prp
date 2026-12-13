@@ -120,7 +120,10 @@ jobs:
                   assert len(rows)==1,name
                   return float(rows[0].split()[-1])
               assert val("loki_ingester_checkpoint_creations_failed_total")==0
-              return val("loki_ingester_checkpoint_duration_seconds_count")
+              # Upstream PerformCheckpoint returns early for zero series, before duration Observe.
+              # Count atomically finished checkpoints, including empty ones, and require no failed creations.
+              logs=run("docker","logs",name)
+              return sum(\'msg="atomic checkpoint finished"\' in line for line in logs.splitlines())
           def checkpoint_after_flush(label):
               previous=checkpoint_count()
               wait(lambda:checkpoint_count()>=previous+2,"two completed WAL checkpoints "+label,100)
