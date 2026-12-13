@@ -56,7 +56,8 @@ public final class PersonalOsPlanningAdviceService {
                          boolean dataWritten, String limitation) {}
     private record Grant(long userId, long goalId, boolean includeFacts,
                          PersonalOsPlanningPreviewService.Preview snapshot,
-                         String snapshotJson, String provider, String model, long expiresAtMillis) {}
+                         String snapshotJson, String provider, String model, boolean personalKey,
+                         long expiresAtMillis) {}
 
     private final PersonalOsPlanningPreviewService previewService;
     private final AiSettingsService settings;
@@ -98,7 +99,8 @@ public final class PersonalOsPlanningAdviceService {
         AiSettingsStore.Selection model = settings.selection(owner);
         String id = UUID.randomUUID().toString();
         Grant grant = new Grant(owner, goalId, includePersonalFacts, snapshot,
-            serialized, model.provider(), model.model(), System.currentTimeMillis() + TTL_MILLIS);
+            serialized, model.provider(), model.model(), settings.hasPersonalKey(owner, model.provider()),
+             System.currentTimeMillis() + TTL_MILLIS);
         if (!grants.putPreview(id, grant)) {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
                 "Too many pending personal planning reviews");
@@ -111,6 +113,7 @@ public final class PersonalOsPlanningAdviceService {
         long owner = CurrentUser.id();
         Grant grant = grants.peek(requireToken(previewId), false);
         requireGrant(grant, owner, goalId);
+        if (settings.hasPersonalKey(owner, grant.provider()) != grant.personalKey()) throw credentialChanged();
         String token = UUID.randomUUID().toString();
         if (!grants.approve(previewId, token, grant)) throw invalid();
         return new Approved(token, goalId, grant.provider(), grant.model());
@@ -141,6 +144,7 @@ public final class PersonalOsPlanningAdviceService {
         // Resolve a configured provider only after the grant and snapshot checks.
         // There is no free-form user prompt, chat history, tool planner or MCP access.
         AiSettingsService.Runtime runtime = settings.resolve(owner, grant.provider(), grant.model());
+        if (runtime.legacy() == grant.personalKey()) throw credentialChanged();
         String month = YearMonth.now(ZoneOffset.UTC).toString();
         long reserved = Math.min(6_000, grant.snapshotJson().length() / 2L + OUTPUT_TOKENS + 256L);
         store.reserve(owner, month, reserved, userRequests, userTokens, globalRequests, globalTokens);
@@ -238,6 +242,10 @@ public final class PersonalOsPlanningAdviceService {
         }
     }
 
+    private static ResponseStatusException credentialChanged() {
+        return new ResponseStatusException(HttpStatus.CONFLICT,
+            "AI credential source changed; review again before external sharing");
+    }
     private void requireGrant(Grant grant, long owner, long goalId) {
         if (grant == null || grant.userId() != owner || grant.goalId() != goalId
                 || System.currentTimeMillis() >= grant.expiresAtMillis()) throw invalid();

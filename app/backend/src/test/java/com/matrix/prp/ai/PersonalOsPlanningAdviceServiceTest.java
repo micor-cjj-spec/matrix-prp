@@ -48,6 +48,7 @@ class PersonalOsPlanningAdviceServiceTest {
     private void selected(long user) {
         when(settings.selection(user))
             .thenReturn(new AiSettingsStore.Selection("deepseek", "deepseek-chat"));
+        when(settings.hasPersonalKey(user, "deepseek")).thenReturn(true);
         when(settings.resolve(user, "deepseek", "deepseek-chat"))
             .thenReturn(new AiSettingsService.Runtime(
                 AiProviderCatalog.require("deepseek"), "deepseek-chat", "synthetic-key", false));
@@ -105,6 +106,45 @@ class PersonalOsPlanningAdviceServiceTest {
         assertThatThrownBy(() -> advice.suggest(51, token))
             .isInstanceOf(ResponseStatusException.class);
         verify(gateway, times(1)).stream(any(), anyList(), anyInt(), any());
+    }
+
+    @Test void credentialSourceChangeBeforeConfirmRequiresNewReview() {
+        as(7);
+        selected(7);
+        when(previews.preview(51,false)).thenReturn(snapshot("Goal"));
+        var review=advice.preview(51,false);
+        when(settings.hasPersonalKey(7,"deepseek")).thenReturn(false);
+        assertThatThrownBy(() -> advice.confirm(51,review.previewId()))
+            .isInstanceOfSatisfying(ResponseStatusException.class,
+                ex -> assertThat(ex.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+        verifyNoInteractions(gateway,store);
+    }
+
+    @Test void resolvedServerFallbackCannotSpendPersonalApproval() {
+        as(7);
+        selected(7);
+        when(previews.preview(51,false)).thenReturn(snapshot("Goal"));
+        var token=advice.confirm(51,advice.preview(51,false).previewId()).modelToken();
+        when(settings.resolve(7,"deepseek","deepseek-chat")).thenReturn(
+            new AiSettingsService.Runtime(AiProviderCatalog.require("deepseek"),
+                "deepseek-chat","synthetic-server",true));
+        assertThatThrownBy(() -> advice.suggest(51,token))
+            .isInstanceOfSatisfying(ResponseStatusException.class,
+                ex -> assertThat(ex.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+        assertThatThrownBy(() -> advice.suggest(51,token)).isInstanceOf(ResponseStatusException.class);
+        verifyNoInteractions(gateway,store);
+    }
+
+    @Test void resolvedPersonalKeyCannotSpendServerApproval() {
+        as(7);
+        selected(7);
+        when(settings.hasPersonalKey(7,"deepseek")).thenReturn(false);
+        when(previews.preview(51,false)).thenReturn(snapshot("Goal"));
+        var token=advice.confirm(51,advice.preview(51,false).previewId()).modelToken();
+        assertThatThrownBy(() -> advice.suggest(51,token))
+            .isInstanceOfSatisfying(ResponseStatusException.class,
+                ex -> assertThat(ex.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+        verifyNoInteractions(gateway,store);
     }
 
     @Test void changedProviderOrSnapshotRejectsWithoutSending() {

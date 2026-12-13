@@ -62,7 +62,8 @@ public final class PersonalOsChatExtractionService {
                              String provider, String model, List<Suggested> candidates,
                              boolean saved, String limitation) {}
     private record Grant(long owner, String conversationId, long messageId,
-                         String messageText, String provider, String model, long expiresAtMillis) {}
+                         String messageText, String provider, String model, boolean personalKey,
+                         long expiresAtMillis) {}
 
     private final AiStore conversations;
     private final AiSettingsService settings;
@@ -107,7 +108,8 @@ public final class PersonalOsChatExtractionService {
         var chosen=settings.selection(owner);
         String id=UUID.randomUUID().toString();
         var grant=new Grant(owner,conversationId,messageId,message.content(),
-            chosen.provider(),chosen.model(),System.currentTimeMillis()+TTL_MS);
+            chosen.provider(),chosen.model(),settings.hasPersonalKey(owner,chosen.provider()),
+            System.currentTimeMillis()+TTL_MS);
         if (!grants.putPreview(id,grant))
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,"Too many pending knowledge reviews");
         return new Preview(id,conversationId,messageId,message.content(),
@@ -121,6 +123,7 @@ public final class PersonalOsChatExtractionService {
         if (previewId==null || !previewId.matches("[0-9a-f-]{36}")) throw invalid();
         Grant grant=grants.peek(previewId,false);
         requireGrant(grant,owner);
+        if (settings.hasPersonalKey(owner,grant.provider()) != grant.personalKey()) throw credentialChanged();
         String token=UUID.randomUUID().toString();
         if (!grants.approve(previewId,token,grant)) throw invalid();
         return new Approved(token);
@@ -141,6 +144,8 @@ public final class PersonalOsChatExtractionService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                 "Message changed; review again before external sharing");
         AiSettingsService.Runtime provider=settings.resolve(owner,grant.provider(),grant.model());
+        // Check the actual resolved credential, not a second pre-resolution existence read.
+        if (provider.legacy() == grant.personalKey()) throw credentialChanged();
         String month=YearMonth.now(ZoneOffset.UTC).toString();
         long reserved=Math.min(6000L,grant.messageText().length()/2L+OUTPUT_TOKENS+256L);
         conversations.reserve(owner,month,reserved,perUserRequests,perUserTokens,globalRequests,globalTokens);
@@ -207,6 +212,10 @@ public final class PersonalOsChatExtractionService {
     private void requireEnabled() {
         if (!enabled) throw new ResponseStatusException(HttpStatus.NOT_FOUND,
             "Personal OS chat extraction is disabled");
+    }
+    private static ResponseStatusException credentialChanged() {
+        return new ResponseStatusException(HttpStatus.CONFLICT,
+            "AI credential source changed; review again before external sharing");
     }
     private void requireGrant(Grant grant,long owner) {
         if (grant==null || grant.owner()!=owner || System.currentTimeMillis()>=grant.expiresAtMillis())
