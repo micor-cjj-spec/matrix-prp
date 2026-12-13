@@ -57,7 +57,7 @@ jobs:
               MYSQL_PWD=ci-app-password mysql --default-character-set=utf8mb4 -h 127.0.0.1 -u matrix_prp matrix_prp < "$schema"
             fi
           done
-      - name: Reproduce original same-key memory race and validate fixed source
+      - name: Reproduce original goal deletion race and validate fixed source
         working-directory: app/backend
         env:
           MATRIX_PRP_DB_PASSWORD: ci-app-password

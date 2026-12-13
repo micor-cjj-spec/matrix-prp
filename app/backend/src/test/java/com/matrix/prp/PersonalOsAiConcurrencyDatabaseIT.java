@@ -542,4 +542,45 @@ class PersonalOsAiConcurrencyDatabaseIT {
             jdbc.update("DELETE FROM prp_users WHERE id IN (?,?)",owner.id(),other.id());
         }
     }
+
+    @Test void allFiveGoalRelationsRejectLateProposalAndInvalidateExisting() throws Exception {
+        disposableGoalRace();
+        var owner=users.create(key("goal_shapes_"),"Synthetic owner","CI-only-hash",false);
+        long id=owner.id();
+        try {
+            as(owner);
+            jdbc.update("INSERT INTO prp_tasks(user_id,module_code,title,description,created_at,updated_at) VALUES (?,'career','CI task','',NOW(6),NOW(6))",id);
+            jdbc.update("INSERT INTO prp_reviews(user_id,review_type,module_code,title,summary,highlights,problems,next_actions,period_start,period_end,created_at,updated_at) VALUES (?,'weekly','career','CI review','','','','',CURRENT_DATE(),CURRENT_DATE(),NOW(6),NOW(6))",id);
+            jdbc.update("INSERT INTO prp_records(user_id,module_code,title,content,record_date,created_at,updated_at) VALUES (?,'career','CI record','',CURRENT_DATE(),NOW(6),NOW(6))",id);
+            String task=jdbc.queryForObject("SELECT id FROM prp_tasks WHERE user_id=?",String.class,id);
+            String review=jdbc.queryForObject("SELECT id FROM prp_reviews WHERE user_id=?",String.class,id);
+            String record=jdbc.queryForObject("SELECT id FROM prp_records WHERE user_id=?",String.class,id);
+            for (var relation:List.of(PURSUES,ADVANCES,EVALUATES,NEEDS_SKILL,USES_RESOURCE_RECORD)) {
+                long goal=syntheticGoal().id();
+                String g=Long.toString(goal);
+                String subject=switch(relation) {case PURSUES->Long.toString(id);case ADVANCES->task;case EVALUATES->review;default->g;};
+                String object=switch(relation) {case NEEDS_SKILL->null;case USES_RESOURCE_RECORD->record;default->g;};
+                var p=new PersonalMemoryService.Proposed(relation.subjectType(),subject,relation,
+                    relation.objectType(),object,relation==NEEDS_SKILL?"CI skill":null,
+                    USER_INPUT,null,null,null,NORMAL,key("shape_"));
+                var pending=memories.propose(p);
+                assertThat(memories.propose(p).id()).isEqualTo(pending.id());
+                memories.confirm(pending.id());
+                var late=new PersonalMemoryService.Proposed(p.subjectType(),p.subjectRef(),p.predicate(),
+                    p.objectType(),p.objectRef(),p.objectValue(),p.sourceType(),p.sourceRef(),
+                    p.validFrom(),p.validTo(),p.sensitivity(),key("late_shape_"));
+                afterDeleteFromOldSnapshot(owner,goal,()->memories.propose(late));
+                assertThat(liveGoalEdges(id,goal)).as(relation.name()).isZero();
+                assertThat(memories.get(pending.id()).status()).isEqualTo("INVALID");
+            }
+        } finally {
+            SecurityContextHolder.clearContext();
+            jdbc.update("DELETE FROM prp_personal_assertions WHERE user_id=?",id);
+            jdbc.update("DELETE FROM prp_goals WHERE user_id=?",id);
+            jdbc.update("DELETE FROM prp_tasks WHERE user_id=?",id);
+            jdbc.update("DELETE FROM prp_reviews WHERE user_id=?",id);
+            jdbc.update("DELETE FROM prp_records WHERE user_id=?",id);
+            jdbc.update("DELETE FROM prp_users WHERE id=?",id);
+        }
+    }
 }
