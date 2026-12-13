@@ -670,6 +670,10 @@ async function showPreview() {
     const review = await previewAiContext([...selectedScopes.value])
     if (!current()) return
     if (!sameContextScopes(review.scopes)) throw new Error('Context scope changed')
+    if (review.provider !== provider.value || review.model !== model.value || typeof review.personalKey !== 'boolean') {
+      ElMessage.warning('服务器模型配置已变化，请刷新模型设置后重新预览')
+      return
+    }
     preview.value = review
     previewVisible.value = true
     mentionOpen.value = false
@@ -1048,7 +1052,8 @@ onBeforeUnmount(() => { ++chatAuthGeneration; invalidatePreview(); controller?.a
 
     <el-dialog v-model="previewVisible" title="确认本次共享的数据" width="min(580px, 95vw)" append-to-body
       :before-close="cancelContextDialog">
-      <p class="chat-consent-explain">以下是已选数据域的最小化摘要预览。确认后，PRP 助手可在当前这一条消息中按需查询所选模块的其他记录（包括任务标题、账目日期与金额、所选「操作日志」的接口元数据；仅在选择「身体指标」时包含体重记录等），并将查询结果发送给 {{ currentProviderName }}。不会修改数据；如不愿共享该模块其他记录，请取消授权。</p>
+      <p class="chat-consent-explain">以下是已选数据域的最小化摘要预览。确认后，PRP 助手可在当前这一条消息中按需查询所选模块的其他记录（包括任务标题、账目日期与金额、所选「操作日志」的接口元数据；仅在选择「身体指标」时包含体重记录等），并将查询结果发送给下方服务器确认的模型。不会修改数据；如不愿共享该模块其他记录，请取消授权。</p>
+      <p v-if="preview" class="chat-consent-explain">接收模型：{{ preview.provider }} / {{ preview.model }}；凭据来源：{{ preview.personalKey ? '个人密钥' : '非个人密钥（如已配置服务器密钥）' }}。</p>
       <pre class="chat-preview-data">{{ JSON.stringify(preview?.data ?? {}, null, 2) }}</pre>
       <p class="chat-consent-explain">授权令牌三分钟内有效、只能使用一次。工具调用只限已选模块和当前账户；完整查询内容不另存到聊天历史，但模型回复可能引用它。</p>
       <template #footer>

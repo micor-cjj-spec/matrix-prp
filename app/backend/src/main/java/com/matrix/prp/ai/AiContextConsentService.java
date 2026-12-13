@@ -21,7 +21,8 @@ public class AiContextConsentService {
     private static final long TTL_MILLIS = 3 * 60_000L;
     private static final int MAX_PENDING = 2048;
     private static final int MAX_PENDING_PER_OWNER = 64;
-    public record Prepared(String previewId, List<String> scopes, LocalDate date, Map<String,Object> data) {}
+    public record Prepared(String previewId, List<String> scopes, LocalDate date, Map<String,Object> data,
+                           String provider, String model, boolean personalKey) {}
     public record Confirmed(String contextToken, List<String> scopes) {}
     public record AuthorizedContext(AiContextService.Snapshot snapshot, String provider,
                                     String model, boolean personalKey) {}
@@ -43,10 +44,12 @@ public class AiContextConsentService {
         context.json(snapshot); // fail closed on oversized context
         AiSettingsStore.Selection chosen = settings.selection(user);
         String id = UUID.randomUUID().toString();
+        boolean personalKey = settings.hasPersonalKey(user, chosen.provider());
         if (!grants.putPreview(id, new Grant(user, snapshot, chosen.provider(), chosen.model(),
-            settings.hasPersonalKey(user, chosen.provider()), expiry())))
+            personalKey, expiry())))
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "Too many pending context approvals");
-        return new Prepared(id, snapshot.scopes(), snapshot.date(), snapshot.data());
+        return new Prepared(id, snapshot.scopes(), snapshot.date(), snapshot.data(),
+            chosen.provider(), chosen.model(), personalKey);
     }
 
     public Confirmed confirm(String previewId) {

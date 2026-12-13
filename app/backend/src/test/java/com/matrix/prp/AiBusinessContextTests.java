@@ -124,6 +124,9 @@ class AiBusinessContextTests {
             .header(HttpHeaders.AUTHORIZATION,bearer(friend)).contentType(MediaType.APPLICATION_JSON)
             .content("{\"scopes\":[\"tasks\",\"practice\",\"wellness\"]}"))
             .andExpect(status().isOk()).andExpect(header().string(HttpHeaders.CACHE_CONTROL,"no-store"))
+            .andExpect(jsonPath("$.data.provider").value("deepseek"))
+            .andExpect(jsonPath("$.data.model").value("deepseek-chat"))
+            .andExpect(jsonPath("$.data.personalKey").value(false))
             .andExpect(jsonPath("$.data.data.practice.correct").value(7))
             .andExpect(jsonPath("$.data.data.wellness.exerciseMinutes").value(40))
             .andReturn().getResponse().getContentAsString();
