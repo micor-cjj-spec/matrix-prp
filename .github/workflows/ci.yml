@@ -38,11 +38,16 @@ jobs:
           cache-dependency-path: |
             app/backend/pom.xml
             app/experiments/spring-ai-spike/pom.xml
+      - name: Prepare pinned official Maven 3.9.16 (disposable CI only)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          bash -n app/deploy/mcp-staging/ci_prepare_maven_3916.sh
+          bash app/deploy/mcp-staging/ci_prepare_maven_3916.sh
       - name: Spring AI 1.1 offline DeepSeek compatibility tests
         working-directory: app/backend
         run: |
-          chmod +x mvnw
-          ./mvnw -B -f ../experiments/spring-ai-spike/pom.xml test
+          "$RUNNER_TEMP/apache-maven-3.9.16/bin/mvn" -B -f ../experiments/spring-ai-spike/pom.xml test
 
   backend-tests:
     runs-on: ubuntu-latest
