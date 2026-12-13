@@ -88,3 +88,6 @@ python3 app/deploy/mcp218-canary/check_offline_contract.py /path/to/nonsecret-pl
 | #218 实机安装、真实 ChatGPT Connect、合并与生产发布 | **NO-GO / NOT AUTHORIZED** |
 
 下一步应由目标环境负责人提供第 2 节所需的**脱敏资源与实际恢复证据**，由实施人准备并审查专属配置后再单独申请授权。没有这些资料，不得填假值、生成可运行的替代部署或改用现有 V2 进行试验。
+
+### 当前保全验收
+原 #312 八个离线代码／测试 blob 保持不变，依赖 main 的 build_realm.py 与历史版本一致。现行 CI 仅测试历史方案的静态及内存合约；不为当前共享 Staging 创建第二套目标。
