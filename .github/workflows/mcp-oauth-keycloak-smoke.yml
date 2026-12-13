@@ -90,6 +90,8 @@ jobs:
           python3 -m unittest discover -s app/deploy/mcp-oauth/keycloak-resource-guard -p 'test_isolated_v2_zone_overlay.py' -v
           python3 -m py_compile app/deploy/mcp-oauth/keycloak-resource-guard/b2_evidence_inventory.py
           python3 -m py_compile app/deploy/mcp-oauth/keycloak-resource-guard/diagnose_live_nginx_guard.py
+      - name: Validate disposable public JWKS shape offline
+        run: python3 -m unittest discover -s app/deploy/mcp-oauth -p 'test_ci_public_jwks_shape.py' -v
       - name: Select Java 21 for disposable provider build
         uses: actions/setup-java@v4
         with:
@@ -126,6 +128,7 @@ jobs:
           # Never ignore resource denial, signed token verification or rollback.
           docker run --rm -d \
             --name prp-mcp-keycloak-ci \
+            --label prp.disposable-ci=true \
             -p 127.0.0.1:18080:8080 \
             -e KC_BOOTSTRAP_ADMIN_USERNAME=prp-smoke-admin \
             -e KC_BOOTSTRAP_ADMIN_PASSWORD="${admin_secret}" \
@@ -157,10 +160,17 @@ jobs:
           # does NOT verify a real ChatGPT-originating signed assertion.
           MCP_TEST_ADMIN_PASSWORD="${admin_secret}" \
             python3 app/deploy/mcp-oauth/ci_chatgpt_exact_client_authcode.py
+          # Same exact disposable client, distinct embedded public JWK credential representation.
+          MCP_TEST_ADMIN_PASSWORD="${admin_secret}" \
+            python3 app/deploy/mcp-oauth/ci_chatgpt_inline_jwks_authcode.py
           # A separate ephemeral RSA keypair and client exercise Signed JWT
           # token authentication. No real ChatGPT private keys are available.
           MCP_TEST_ADMIN_PASSWORD="${admin_secret}" \
             python3 app/deploy/mcp-oauth/ci_static_client_jwt.py
+          # Preserved #130 eight-case embedded-key rotation: disposable client only.
+          # Official ChatGPT remote JWKS and the existing exact client stay untouched.
+          MCP_TEST_ADMIN_PASSWORD="${admin_secret}" \
+            python3 app/deploy/mcp-oauth/ci_embedded_jwks_rotation.py
           # Separate throwaway client and user: real Authorization Code,
           # signed JWT client auth, offline refresh rotation and revocation.
           MCP_TEST_ADMIN_PASSWORD="${admin_secret}" \

@@ -33,6 +33,29 @@ class LoopbackHTTPSConnectionTests(unittest.TestCase):
                 conn.connect()
             dial.return_value.close.assert_called_once()
 
+    def test_nonstandard_port_rejected_before_socket_creation(self):
+        with patch.object(driver.socket, "create_connection") as dial:
+            conn = driver.LoopbackHTTPSConnection("auth-e2e.localhost:444", context=Mock())
+            with self.assertRaises(OSError):
+                conn.connect()
+            dial.assert_not_called()
+
+    def test_tunnel_rejected_before_socket_creation(self):
+        with patch.object(driver.socket, "create_connection") as dial:
+            conn = driver.LoopbackHTTPSConnection("auth-e2e.localhost", context=Mock())
+            conn.set_tunnel("other.example.invalid")
+            with self.assertRaises(OSError):
+                conn.connect()
+            dial.assert_not_called()
+
+    def test_handler_uses_fixed_ipv4_connection(self):
+        handler = driver.LoopbackHTTPSHandler()
+        request = Mock()
+        with patch.object(handler, "do_open") as invoke:
+            handler.https_open(request)
+            invoke.assert_called_once_with(
+                driver.LoopbackHTTPSConnection, request, context=handler._context)
+
 
 if __name__ == "__main__":
     unittest.main()

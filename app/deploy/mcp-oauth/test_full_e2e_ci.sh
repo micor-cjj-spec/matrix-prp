@@ -6,6 +6,15 @@ if [[ "$GITHUB_ACTIONS" != "true" || -z "$RUNNER_TEMP" ]]; then
   exit 2
 fi
 cd "$(git rev-parse --show-toplevel)"
+export MCP_E2E_REVIEW_VIDEO="${MCP_E2E_REVIEW_VIDEO:-false}"
+if [[ "$MCP_E2E_REVIEW_VIDEO" == "true" ]]; then
+  [[ "${MCP_E2E_EXACT_CHATGPT:-false}" == "true" &&
+     "${MCP_E2E_FIRST_PARTY:-false}" == "true" &&
+     "${MCP_E2E_CRUD:-false}" != "true" ]] || {
+    echo "Review/video signed E2E requires isolated exact-client PKCE without CRUD" >&2
+    exit 2
+  }
+fi
 tmp="$RUNNER_TEMP/prp-mcp-real-pkce"
 mkdir -p "$tmp/nginx" "$tmp/certs"
 export MCP_E2E_KC_ADMIN_PASSWORD MCP_E2E_KC_USER_PASSWORD MCP_E2E_PRP_PASSWORD MCP_E2E_CA_CERT
@@ -21,32 +30,6 @@ for secret in "$MCP_E2E_KC_ADMIN_PASSWORD" "$MCP_E2E_KC_USER_PASSWORD" "$MCP_E2E
 done
 backend_pid=""
 cleanup() {
-  local result=$?
-  if [[ "$result" -ne 0 ]] && docker inspect prp-ci-real-keycloak >/dev/null 2>&1; then
-    # Only fixed state/exit-code data, no container logs, secrets, tokens,
-    # environment dumps or health-response bodies.
-    local state status
-    state="$(docker inspect --format '{{.State.Status}}/exit={{.State.ExitCode}}' prp-ci-real-keycloak 2>/dev/null || true)"
-    status="$(curl --noproxy '*' --max-time 5 -s -o /dev/null -w '%{http_code}' \
-      'http://127.0.0.1:18080/realms/prp-mcp/.well-known/openid-configuration' || true)"
-    echo "CI_E2E_KEYCLOAK_CONTAINER_STATE=${state:-unknown}"
-    if [[ "$status" =~ ^[0-9]{3}$ ]]; then
-      echo "CI_E2E_KEYCLOAK_DIRECT_HTTP_STATUS=$status"
-    else
-      echo "CI_E2E_KEYCLOAK_DIRECT_HTTP_STATUS=unavailable"
-    fi
-    # Verify the HTTPS/Nginx path using CA validation and fixed IPv4 routing.
-    # Only safe status codes and container state; never log response bodies.
-    local nginx_state tls_status
-    nginx_state="$(docker inspect --format '{{.State.Status}}/exit={{.State.ExitCode}}' prp-ci-real-nginx 2>/dev/null || true)"
-    echo "CI_E2E_NGINX_CONTAINER_STATE=${nginx_state:-unavailable}"
-    tls_status="$(curl --noproxy '*' --max-time 6 --silent --output /dev/null --write-out '%{http_code}' --cacert "$tmp/certs/ca.pem" --resolve 'auth-e2e.localhost:443:127.0.0.1' 'https://auth-e2e.localhost/realms/prp-mcp/.well-known/openid-configuration' || true)"
-    if [[ "$tls_status" =~ ^[0-9]{3}$ ]]; then
-      echo "CI_E2E_KEYCLOAK_VERIFIED_TLS_HTTP_STATUS=$tls_status"
-    else
-      echo "CI_E2E_KEYCLOAK_VERIFIED_TLS_HTTP_STATUS=unavailable"
-    fi
-  fi
   docker rm -f prp-ci-real-keycloak prp-ci-real-nginx prp-ci-real-mysql >/dev/null 2>&1 || true
   if [[ -n "$backend_pid" ]]; then kill "$backend_pid" >/dev/null 2>&1 || true; fi
 }
@@ -65,9 +48,7 @@ openssl req -x509 -new -newkey rsa:2048 -nodes -days 1 \
 openssl req -new -newkey rsa:2048 -nodes -keyout "$tmp/certs/leaf.key" \
   -out "$tmp/certs/leaf.csr" -subj '/CN=auth-e2e.localhost' >/dev/null 2>&1
 printf '%s\n' 'subjectAltName=DNS:auth-e2e.localhost,DNS:prp-e2e.localhost' \
-  'extendedKeyUsage=serverAuth' \
-  'basicConstraints=critical,CA:FALSE' \
-  'keyUsage=critical,digitalSignature,keyEncipherment' > "$tmp/certs/leaf.ext"
+  'extendedKeyUsage=serverAuth' > "$tmp/certs/leaf.ext"
 openssl x509 -req -in "$tmp/certs/leaf.csr" \
   -CA "$tmp/certs/ca.pem" -CAkey "$tmp/certs/ca.key" -CAcreateserial \
   -out "$tmp/certs/leaf.pem" -days 1 -extfile "$tmp/certs/leaf.ext" >/dev/null 2>&1
@@ -228,6 +209,26 @@ path.write_text(json.dumps(realm), encoding="utf-8")
 print("CI_EXACT_CHATGPT_CLIENT_ID_SAME_REALM_REGISTERED_WITH_SYNTHETIC_TEST_KEY=YES")
 PY_EXACT
 fi
+if [[ "$MCP_E2E_REVIEW_VIDEO" == "true" ]]; then
+  # Add scopes only to the disposable imported realm and exact synthetic client.
+  python3 - "$tmp/keycloak-realm.json" <<'PY_REVIEW_VIDEO_SCOPES'
+import copy, json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+realm = json.loads(path.read_text(encoding="utf-8"))
+prototype = next(s for s in realm["clientScopes"] if s["name"] == "prp.tasks.read")
+for name in ("prp.reviews.read", "prp.video.read"):
+    scope = copy.deepcopy(prototype)
+    scope["name"] = name
+    scope["description"] = "Disposable CI-only " + name
+    scope["attributes"]["consent.screen.text"] = name
+    realm["clientScopes"].append(scope)
+client = next(c for c in realm["clients"]
+              if c["clientId"] == "https://chatgpt.com/oauth/client.json")
+client["optionalClientScopes"] = ["prp.reviews.read", "prp.video.read"]
+path.write_text(json.dumps(realm), encoding="utf-8")
+print("CI_REVIEW_VIDEO_SCOPE_IMPORT_EPHEMERAL_ONLY=YES")
+PY_REVIEW_VIDEO_SCOPES
+fi
 cp "$tmp/keycloak-realm.json" "$tmp/import/prp-mcp-realm.json"
 docker run --rm -d --name prp-ci-real-keycloak \
   -p 127.0.0.1:18080:8080 \
@@ -330,27 +331,8 @@ echo "E2E TLS: disposable Java certificate trust configured."
 (
   cd app/backend
   chmod +x mvnw
-  # Only emit a fixed non-sensitive failure category. Raw Maven logs can
-  # contain repository URLs, headers or environment details: never print them.
-  if ! ./mvnw -B -ntp -DskipTests package > "$tmp/java-build.log" 2>&1; then
-    diagnostic="UNKNOWN"
-    if grep -Eq 'wget: Failed to fetch|curl: Failed to fetch' "$tmp/java-build.log"; then
-      diagnostic="WRAPPER_DOWNLOAD"
-    elif grep -Eq 'Could not resolve dependencies|Non-resolvable parent POM|Could not transfer artifact|UnknownHostException|Connection timed out|Read timed out|Connection reset|Name or service not known' "$tmp/java-build.log"; then
-      diagnostic="DEPENDENCY_OR_NETWORK"
-    elif grep -Eq 'No space left on device|Disk quota exceeded' "$tmp/java-build.log"; then
-      diagnostic="RUNNER_DISK_SPACE"
-    elif grep -Eq 'OutOfMemoryError|Java heap space|Cannot allocate memory|Killed process' "$tmp/java-build.log"; then
-      diagnostic="MEMORY_OR_PROCESS"
-    elif grep -Eq 'COMPILATION ERROR|Compilation failure|cannot find symbol|package .* does not exist' "$tmp/java-build.log"; then
-      diagnostic="JAVA_COMPILATION"
-    elif grep -Eq 'Permission denied|No such file or directory|cannot execute' "$tmp/java-build.log"; then
-      diagnostic="LAUNCH_OR_FILESYSTEM"
-    fi
-    echo "E2E_DIAG_MAVEN_BUILD_CATEGORY=$diagnostic" >&2
-    echo "FAIL E2E: disposable review-branch Java Maven build failed." >&2
-    exit 1
-  fi
+  # #313: retry only classified transport/bootstrap failures on the disposable runner.
+  bash ../deploy/mcp-staging/ci_retry_maven_build.sh E2E ./mvnw -B -ntp -DskipTests package
 )
 echo "E2E PRP: Java 21 JAR built from review branch."
 # Verify the ZIP central directory of the exact freshly built Spring Boot JAR.
@@ -393,6 +375,13 @@ if [[ "${MCP_E2E_CRUD:-false}" == "true" ]]; then
   }
   export MATRIX_PRP_MCP_EXPANDED_USER_IDS="1"
 fi
+if [[ "$MCP_E2E_REVIEW_VIDEO" == "true" ]]; then
+  # Default-OFF capability enabled ONLY for this disposable, synthetic owner.
+  export MATRIX_PRP_MCP_REVIEW_VIDEO_READ_TOOLS_ENABLED="true"
+  export MATRIX_PRP_MCP_OAUTH_ADVERTISED_SCOPES="prp.reviews.read,prp.video.read"
+  export MATRIX_PRP_MCP_EXPANDED_USER_IDS="1"
+  export MATRIX_PRP_MCP_WRITE_ENABLED="false"
+fi
 export MATRIX_PRP_MCP_ALLOWED_ORIGINS="https://prp-e2e.localhost"
 export MATRIX_PRP_MCP_OAUTH_ISSUER="https://auth-e2e.localhost/realms/prp-mcp"
 export MATRIX_PRP_MCP_OAUTH_JWK_SET_URI="https://auth-e2e.localhost/realms/prp-mcp/protocol/openid-connect/certs"
@@ -419,7 +408,13 @@ java -Djavax.net.ssl.trustStore="$tmp/java-truststore.p12" \
 backend_pid="$!"
 
 # Only generic PASS/failure step names are printed by the browser driver.
-if ! python3 app/deploy/mcp-oauth/ci_pkce_browser.py; then
+# If isolated readiness fails, emit only bounded non-secret diagnostics:
+# Keycloak container state and HTTP status of synthetic public OIDC discovery.
+# Never print Docker logs, realm payloads, tokens, credentials or response bodies.
+if [[ "$MCP_E2E_REVIEW_VIDEO" == "true" ]]; then
+  python3 app/deploy/mcp-oauth/ci_review_video_pkce.py
+  echo "PASS: signed Keycloak review/video scopes and bounded owner-only MCP reads."
+elif ! python3 app/deploy/mcp-oauth/ci_pkce_browser.py; then
   kc_state="$(docker inspect --format 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' prp-ci-real-keycloak 2>/dev/null || true)"
   [[ -n "$kc_state" ]] || kc_state="unavailable"
   echo "E2E_DIAG_KEYCLOAK_CONTAINER=$kc_state" >&2
@@ -434,7 +429,7 @@ echo "PASS: real Keycloak browser PKCE, owner grant, identity link and MCP proto
 # same disposable HTTPS Keycloak+PRP stack. It removes only the throwaway
 # prior owner link, rebinds with an owner-signed single-use ticket and checks
 # temporary client grant revocation with the new link still present.
-if [[ "${MCP_E2E_CRUD:-false}" != "true" ]]; then
+if [[ "${MCP_E2E_CRUD:-false}" != "true" && "$MCP_E2E_REVIEW_VIDEO" != "true" ]]; then
   python3 app/deploy/mcp-oauth/ci_browser_pairing_flow.py
   echo "PASS: public owner browser PKCE pairing and temporary client grant revocation."
 

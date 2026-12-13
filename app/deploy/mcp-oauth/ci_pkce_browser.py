@@ -458,8 +458,9 @@ def main():
     context = ssl.create_default_context(cafile=ca)
     # Authenticate against the actual HTTPS staging-style proxy and retain
     # browser cookies for the Keycloak login/consent pages.
-    # Every endpoint in this disposable suite resolves to the local runner.
-    # Never inherit runner proxy environment variables for localhost OAuth probes.
+    # All E2E URLs use synthetic *.localhost or 127.0.0.1 addresses.
+    # Explicitly bypass runner-provided HTTP(S) proxies for the disposable
+    # loopback stack; retain the exact CA and HTTPS certificate validation.
     opener = build_opener(ProxyHandler({}), LoopbackHTTPSHandler(context=context),
                           HTTPCookieProcessor(CookieJar()), SafeRedirect())
     admin_pass = os.environ["MCP_E2E_KC_ADMIN_PASSWORD"]

@@ -37,7 +37,7 @@ const groupedEntries = computed(() => groupOrder
 const icons: Record<string, Component> = {
   learning: Reading, wellness: Food, life: House, finance: Money,
   videos: VideoCamera, practice: Collection, knowledge: Notebook, vocal: Headset,
-  tasks: Tickets, records: Document, reviews: EditPen, tags: CollectionTag, 'personal-os': Notebook,
+  tasks: Tickets, records: Document, reviews: EditPen, tags: CollectionTag,
   notifications: Bell,
 }
 function iconFor(item: AppEntry): Component { return icons[item.code] ?? Grid }
