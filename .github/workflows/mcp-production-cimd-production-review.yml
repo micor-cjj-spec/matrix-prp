@@ -2,6 +2,11 @@ name: PRP CIMD production-review OCI (CI only; no deployment)
 on:
   pull_request:
     branches: [main]
+    paths:
+      - 'app/deploy/mcp-production-cimd/**'
+      - 'app/deploy/mcp-production-health/**'
+      - 'app/deploy/.dockerignore'
+      - '.github/workflows/mcp-production-cimd-*.yml'
   workflow_dispatch:
 permissions:
   contents: read
