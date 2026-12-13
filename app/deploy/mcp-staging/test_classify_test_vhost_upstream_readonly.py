@@ -3,6 +3,9 @@
 import importlib.util
 from pathlib import Path
 import unittest
+import subprocess
+import sys
+import json
 
 module_path = Path(__file__).with_name("classify_test_vhost_upstream_readonly.py")
 spec = importlib.util.spec_from_file_location("test_vhost_audit", module_path)
@@ -83,6 +86,18 @@ class TestStagingReadOnlyClassifier(unittest.TestCase):
     def test_oversized_and_invalid_utf8_fail_closed(self):
         for candidate in (b"x" * (audit.MAX_DUMP_BYTES + 1), b"\xff"):
             self.assertEqual(audit.classify(candidate)["candidate_upstream"], "UNVERIFIED")
+
+    def test_offline_cli_does_not_echo_dump(self):
+        raw = dump([audit.EXPECTED_V2]) + b"\n# synthetic confidential marker\n"
+        proc = subprocess.run([sys.executable, "-I", str(module_path)],
+                              input=raw, capture_output=True, timeout=5)
+        self.assertEqual(proc.returncode, 0)
+        self.assertNotIn(b"confidential marker", proc.stdout + proc.stderr)
+        self.assert_safe(json.loads(proc.stdout))
+        proc = subprocess.run([sys.executable, "-I", str(module_path)],
+                              input=b"", capture_output=True, timeout=5)
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(json.loads(proc.stdout)["candidate_upstream"], "UNVERIFIED")
 
 
 if __name__ == "__main__":

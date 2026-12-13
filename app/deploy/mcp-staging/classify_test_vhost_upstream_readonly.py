@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Read-only classification of an on-disk Nginx test-vhost from nginx -T.
+"""Offline classification of an operator-supplied historical Nginx dump.
 
-This checks candidate upstream references in the currently readable config.
+This checks historical 18081/18082 literal references in supplied bytes only.
 It does NOT prove the running workers loaded that config, resolve Nginx
 location precedence, identify the live upstream, or authorize a release.
 Never prints any raw nginx configuration, stderr, secrets, or OAuth data.
 """
 import json
 import re
-import subprocess
+import sys
 
 TARGET = "/etc/nginx/conf.d/prp-mcp-test.conf"
 MAX_DUMP_BYTES = 4 * 1024 * 1024
@@ -71,15 +71,13 @@ def classify(dump):
 
 
 def main():
+    # Never invoke nginx or access a host from this historical diagnostic.
+    # Operator supplies an already-reviewed dump; bounded input, no raw output.
     try:
-        # nginx -T validates and dumps the files on disk, not running-worker memory.
-        check = subprocess.run(["nginx", "-T"], capture_output=True, timeout=15,
-                               check=False)
-    except (OSError, subprocess.TimeoutExpired):
-        result = unknown("NGINX_T_UNAVAILABLE")
-    else:
-        result = (classify(check.stdout) if check.returncode == 0
-                  else unknown("NGINX_T_REJECTED_CONFIG"))
+        raw = sys.stdin.buffer.read(MAX_DUMP_BYTES + 1)
+        result = classify(raw)
+    except (OSError, ValueError):
+        result = unknown("DUMP_UNAVAILABLE")
     print(json.dumps(result, sort_keys=True))
     # Ambiguous or legacy references are findings, never silent acceptance.
     return 0 if result["candidate_upstream"].startswith("V2_") else 2
