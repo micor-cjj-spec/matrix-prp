@@ -48,6 +48,7 @@ class PersonalOsChatExtractionServiceTest {
             List.of(new AiStore.Message(91L,"user",TEXT,LocalDateTime.now())));
         when(settings.selection(7L)).thenReturn(
             new AiSettingsStore.Selection("deepseek","deepseek-chat"));
+        when(settings.hasPersonalKey(7L,"deepseek")).thenReturn(true);
         when(settings.resolve(7L,"deepseek","deepseek-chat")).thenReturn(
             new AiSettingsService.Runtime(
                 AiProviderCatalog.require("deepseek"),"deepseek-chat","synthetic-secret",false));
@@ -101,6 +102,37 @@ class PersonalOsChatExtractionServiceTest {
         verify(gateway,times(1)).stream(any(),anyList(),anyInt(),any());
         assertThatThrownBy(() -> service.extract(grant))
             .isInstanceOf(ResponseStatusException.class);
+    }
+
+    @Test void credentialSourceChangeBeforeConfirmRequiresNewReview() {
+        var preview=service.preview(CONV,91L);
+        when(settings.hasPersonalKey(7L,"deepseek")).thenReturn(false);
+        assertThatThrownBy(() -> service.confirm(preview.previewId()))
+            .isInstanceOfSatisfying(ResponseStatusException.class,
+                ex -> assertThat(ex.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+        verifyNoInteractions(gateway);
+    }
+
+    @Test void resolvedServerFallbackCannotSpendPersonalApproval() {
+        String grant=token();
+        when(settings.resolve(7L,"deepseek","deepseek-chat")).thenReturn(
+            new AiSettingsService.Runtime(AiProviderCatalog.require("deepseek"),
+                "deepseek-chat","synthetic-server",true));
+        assertThatThrownBy(() -> service.extract(grant))
+            .isInstanceOfSatisfying(ResponseStatusException.class,
+                ex -> assertThat(ex.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+        assertThatThrownBy(() -> service.extract(grant)).isInstanceOf(ResponseStatusException.class);
+        verifyNoInteractions(gateway);
+        verify(store,never()).reserve(anyLong(),anyString(),anyLong(),anyInt(),anyLong(),anyInt(),anyLong());
+    }
+
+    @Test void resolvedPersonalKeyCannotSpendServerApproval() {
+        when(settings.hasPersonalKey(7L,"deepseek")).thenReturn(false);
+        String grant=token();
+        assertThatThrownBy(() -> service.extract(grant))
+            .isInstanceOfSatisfying(ResponseStatusException.class,
+                ex -> assertThat(ex.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+        verifyNoInteractions(gateway);
     }
 
     @Test void changedOrDeletedChatBlocksOutflowEvenAfterOwnerApproval() {

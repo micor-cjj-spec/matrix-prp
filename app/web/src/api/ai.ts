@@ -85,6 +85,9 @@ export interface AiContextPreview {
   date: string
   data: Record<string, unknown>
   previewId: string
+  provider: string
+  model: string
+  personalKey: boolean
 }
 export async function previewAiContext(scopes: string[]): Promise<AiContextPreview> {
   return (await apiClient.post<ApiResponse<AiContextPreview>>('/ai/context/preview', { scopes })).data.data

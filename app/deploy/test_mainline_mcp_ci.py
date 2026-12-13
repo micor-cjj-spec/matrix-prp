@@ -46,8 +46,8 @@ class MainlineMcpCITests(unittest.TestCase):
                          "github.event.pull_request.number == 501",
                          "github.event.pull_request.head.repo.full_name == github.repository",
                          "github.head_ref == 'feat/personal-os-v31-main-promotion-20261127'",
-                         'actions/artifacts/16630044934/zip',
-                         '7f266da9a15dda282102af3ed2aa17195c8ddd5ab6434f89dbfa64193f1195a5',
+                         'actions/artifacts/16653988630/zip',
+                         '6784f51debc7b6fe955d6a5d20c27a26ed04649112a60953e1cfd1988eced619',
                          'unzip -p',
                          'a2f1acc00d18ea20bc5d9893c9f6509b1fbe0f8383d636bcca5dddce500de90f',
                          'sha256sum --check --status'):

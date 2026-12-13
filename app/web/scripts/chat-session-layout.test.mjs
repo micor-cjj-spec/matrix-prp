@@ -444,3 +444,18 @@ test('context sharing invalidates outstanding responses on same-account draft, c
   assert.match(confirm, /preview.value !== review/)
   assert.match(confirm, /sameContextScopes\(approved.scopes\)/)
 })
+
+
+test('context approval displays the server-bound provider and credential class, rejecting stale model settings', () => {
+  const view = readFileSync(new URL('../src/views/ChatView.vue', import.meta.url), 'utf8')
+  const api = readFileSync(new URL('../src/api/ai.ts', import.meta.url), 'utf8')
+  const show = view.slice(view.indexOf('async function showPreview('), view.indexOf('async function confirmShare('))
+  assert.match(show, /review\.provider !== provider\.value \|\| review\.model !== model\.value/)
+  assert.match(show, /typeof review\.personalKey !== 'boolean'/)
+  assert.ok(show.indexOf('review.provider !== provider.value') < show.indexOf('preview.value = review'))
+  const dialog = view.slice(view.indexOf('title="确认本次共享的数据"'), view.indexOf('title="确认本次共享的数据"') + 1800)
+  assert.match(dialog, /preview\.provider.*preview\.model/)
+  assert.match(dialog, /preview\.personalKey/)
+  assert.doesNotMatch(dialog, /currentProviderName/)
+  assert.match(api, /interface AiContextPreview \{[\s\S]*?provider: string[\s\S]*?model: string[\s\S]*?personalKey: boolean/)
+})

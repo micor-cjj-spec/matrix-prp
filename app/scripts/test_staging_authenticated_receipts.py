@@ -249,6 +249,35 @@ class SignedReceiptTests(unittest.TestCase):
         report, _, _, _ = self.assess((candidate, p, receipts))
         self.assertIn("SIGNER_KEY_REUSED_ACROSS_ROLES", report["findings"])
 
+    def test_distinct_key_ids_with_same_public_key_across_roles_are_rejected(self):
+        candidate, p, receipts = self.bundle()
+        env = receipts["risk_review"]
+        risk = self.keys["risk_review"]
+        db = self.keys["database_migration"]
+        self.assertNotEqual(risk["key_id"], db["key_id"])
+        # Same DER with different PEM whitespace, distinct configured role and ID.
+        alias_pem = db["trusted"]["public_key_pem"].replace("\n", "\n\n")
+        aliased = {**self.trust_store, risk["key_id"]: {
+            **risk["trusted"], "public_key_pem": alias_pem}}
+        self.resign("database_migration", env)
+        with patch.dict(auth.TRUSTED_SIGNERS, aliased, clear=True):
+            report = auth.assess_receipt_bundle(candidate, p, receipts, NOW)
+        self.assertFalse(report["signature_checks"]["risk_review"])
+        self.assertFalse(report["signature_checks"]["database_migration"])
+        self.assertIn("RISK_REVIEW:SIGNER_PUBLIC_KEY_REUSED_ACROSS_ROLES", report["findings"])
+        self.assertIn("DATABASE_MIGRATION:SIGNER_PUBLIC_KEY_REUSED_ACROSS_ROLES", report["findings"])
+        self.assertFalse(report["cryptographic_signatures_valid_against_configured_keys"])
+        self.assertEqual(report["state"], "BLOCKED")
+
+    def test_unused_same_role_alias_does_not_break_valid_synthetic_bundle(self):
+        candidate, p, receipts = self.bundle()
+        key = self.keys["risk_review"]
+        aliased = {**self.trust_store, "synthetic-same-role-alias": key["trusted"]}
+        with patch.dict(auth.TRUSTED_SIGNERS, aliased, clear=True):
+            report = auth.assess_receipt_bundle(candidate, p, receipts, NOW)
+        self.assertTrue(all(report["signature_checks"].values()))
+        self.assertEqual(report["state"], "BLOCKED")
+
     def test_nonce_replay_within_bundle_is_detected(self):
         candidate, p, receipts = self.bundle()
         env = receipts["risk_review"]

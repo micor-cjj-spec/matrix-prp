@@ -133,10 +133,10 @@ jobs:
             --max-time 180 --max-filesize 234944633 \
             -H "Authorization: Bearer $GH_TOKEN" \
             -H 'Accept: application/vnd.github+json' \
-            'https://api.github.com/repos/micor-cjj-spec/matrix-prp/actions/artifacts/16630044934/zip' \
+            'https://api.github.com/repos/micor-cjj-spec/matrix-prp/actions/artifacts/16653988630/zip' \
             -o "$d/retained.zip"
           test "$(stat -c %s "$d/retained.zip")" = 234944633
-          echo '7f266da9a15dda282102af3ed2aa17195c8ddd5ab6434f89dbfa64193f1195a5  retained.zip' | (cd "$d" && sha256sum --check --status)
+          echo '6784f51debc7b6fe955d6a5d20c27a26ed04649112a60953e1cfd1988eced619  retained.zip' | (cd "$d" && sha256sum --check --status)
           # Explicit pin rotation: the retained wrapper contains the original 16626269172 ZIP bytes.
           test "$(unzip -Z1 "$d/retained.zip")" = previous.zip
           unzip -p "$d/retained.zip" previous.zip > "$d/previous.zip"

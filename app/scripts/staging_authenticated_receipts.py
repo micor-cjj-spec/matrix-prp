@@ -210,6 +210,22 @@ def _verify_envelope(envelope, expected_type, expected_role, now, trust_store):
             not positive(signer["not_before"]) or signer["not_after"] <= signer["not_before"] or
             not signer["not_before"] <= envelope["issued_at"] <= envelope["expires_at"] <= signer["not_after"]):
         return False, "SIGNER_ROLE_ENVIRONMENT_OR_VALIDITY_MISMATCH"
+    # Distinct key IDs must not disguise the same signing key across roles.
+    # Compare canonical SPKI DER, not PEM text (whitespace can differ).
+    try:
+        signer_der = _public_key_der(signer["public_key_pem"])
+    except ValueError:
+        return False, "INVALID_TRUSTED_PUBLIC_KEY"
+    for other_id, other in trust_store.items():
+        if (other_id == envelope["key_id"] or type(other) is not dict or
+                other.get("role") == signer["role"]):
+            continue
+        try:
+            other_der = _public_key_der(other.get("public_key_pem"))
+        except ValueError:
+            continue
+        if signer_der == other_der:
+            return False, "SIGNER_PUBLIC_KEY_REUSED_ACROSS_ROLES"
     return _verify_ed25519(signer["public_key_pem"], message, signature)
 
 
