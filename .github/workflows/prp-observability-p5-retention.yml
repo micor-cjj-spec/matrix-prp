@@ -123,7 +123,7 @@ jobs:
               # Upstream PerformCheckpoint returns early for zero series, before duration Observe.
               # Count atomically finished checkpoints, including empty ones, and require no failed creations.
               logs=run("docker","logs",name)
-              return sum(\'msg="atomic checkpoint finished"\' in line for line in logs.splitlines())
+              return sum('msg="atomic checkpoint finished"' in line for line in logs.splitlines())
           def checkpoint_after_flush(label):
               previous=checkpoint_count()
               wait(lambda:checkpoint_count()>=previous+2,"two completed WAL checkpoints "+label,100)

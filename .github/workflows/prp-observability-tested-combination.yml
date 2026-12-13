@@ -30,8 +30,8 @@ jobs:
           import hashlib,json,os,subprocess,zipfile
           from pathlib import Path
           artifacts=[
-            {"name":"obs-grafana-tested-49011061136-1","artifact":16632842023,"run":49011061136,"head":"60ec76626da5b846ca9cc30d3934d770f671265d","size":351538299,"zip":"6d02ca0628e827323cacb3629bae5e44b02b2fdc99d01227216b5b218a247a35","tar":"6aa88d8066e43d44fd4679afc67546d4e15d47d5b90b992c77d67f66e550f158","id":"sha256:839f6a684ce7527f375b972a6af3c73311a1ca3111006114113c4b0b2f685d30","tag":"obs-slim-repair:ci","result":"p1_p4","env":"OBS_DERIVED_GRAFANA_ID"},
-            {"name":"obs-alertmanager-tested-49009210199-1","artifact":16632390260,"run":49009210199,"head":"2ef2d3e90e94fd065bcc8ce3f82ca58665a04b28","size":87232042,"zip":"0df3014a255b28ae483c304ab12dd98153209471180af6626b1cc53403f46570","tar":"28ef54e5b7e50af95b26a753a6a41362e0693ab86de51fd661d38116c08c50f5","id":"sha256:60b853bb2cc6777a5681809615064c51c19296b46923753a0ee1091a5ed931b7","tag":"obs-am-patch:ci","result":"p3","env":"OBS_AM_PATCH_ID"},
+            {"name":"obs-grafana-tested-49011061136-1","artifact":16632842023,"run":49011061136,"head":"60ec76626da5b846ca9cc30d3934d770f671265d","checkout":"06f15b4358a6e1fbb75dbc95ae74c4896dd2cf2d","size":351538299,"zip":"6d02ca0628e827323cacb3629bae5e44b02b2fdc99d01227216b5b218a247a35","tar":"6aa88d8066e43d44fd4679afc67546d4e15d47d5b90b992c77d67f66e550f158","id":"sha256:839f6a684ce7527f375b972a6af3c73311a1ca3111006114113c4b0b2f685d30","tag":"obs-slim-repair:ci","result":"p1_p4","env":"OBS_DERIVED_GRAFANA_ID"},
+            {"name":"obs-alertmanager-tested-49009210199-1","artifact":16632390260,"run":49009210199,"head":"2ef2d3e90e94fd065bcc8ce3f82ca58665a04b28","checkout":"311a490c0161fa10960f7324e34a869e2d3905bc","size":87232042,"zip":"0df3014a255b28ae483c304ab12dd98153209471180af6626b1cc53403f46570","tar":"28ef54e5b7e50af95b26a753a6a41362e0693ab86de51fd661d38116c08c50f5","id":"sha256:60b853bb2cc6777a5681809615064c51c19296b46923753a0ee1091a5ed931b7","tag":"obs-am-patch:ci","result":"p3","env":"OBS_AM_PATCH_ID"},
           ]
           def digest(path):
               with path.open("rb") as f: return hashlib.file_digest(f,"sha256").hexdigest()
@@ -53,7 +53,8 @@ jobs:
                       assert not i.is_dir() and i.file_size < (3*1024**3 if name=="image.tar" else 32*1024**2)
                   receipt=json.loads(bundle.read("acceptance.json"))
                   assert receipt["scope"]=="CI_ONLY" and receipt["image_config_id"]==a["id"]
-                  assert receipt["workflow_sha"]==a["head"] and int(receipt["run_id"])==a["run"] and int(receipt["run_attempt"])==1
+                  assert receipt["workflow_sha"]==a["checkout"],"receipt exact merge checkout mismatch"
+                  assert int(receipt["run_id"])==a["run"] and int(receipt["run_attempt"])==1
                   assert receipt[a["result"]]=="PASS" and receipt["high_critical"]==0
                   assert bundle.read("image.sha256").decode().split()[0]==a["tar"]
                   report=json.loads(bundle.read("report.json"))
