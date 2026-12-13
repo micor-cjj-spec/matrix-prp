@@ -10,6 +10,7 @@ Its exact client_id, redirect, protocol scopes, PKCE and public resource
 stay unchanged. This script must never run against a live/host Keycloak.
 """
 import json
+from functools import partial
 import os
 from pathlib import Path
 import secrets
@@ -125,27 +126,37 @@ def main():
         token = cimd.admin_token()
         e2e.configure_realm(token)
         configure_exact_test_key(token, certificate)
-        # Use the exact same fixed client ID for every transaction. The
-        # temporary signer is NOT a ChatGPT private key.
-        e2e.CLIENT = CLIENT
-        e2e.CALLBACK = CALLBACK
-        e2e.SCOPE = SCOPE
-        originals = e2e.activate_exact_refresh_policy(token)
+        run_flow(token, key)
+        print("NOTE: DISPOSABLE_TEST_CERT_ONLY; REAL_CHATGPT_JWKS_ASSERTION=UNVERIFIED; LIVE_REALM=UNCHANGED.")
+
+
+def run_flow(token, key, *, kid=None, no_proxy=False, cleanup_user=False):
+    """Reuse the exact same code/refresh checks for both synthetic credential representations."""
+    # Use the exact same fixed client ID for every transaction. The
+    # temporary signer is NOT a ChatGPT private key.
+    e2e.CLIENT = CLIENT
+    e2e.CALLBACK = CALLBACK
+    e2e.SCOPE = SCOPE
+    originals = e2e.activate_exact_refresh_policy(token)
+    username = None
+    try:
         user_password = secrets.token_urlsafe(40)
         username = e2e.create_user(token, user_password)
-        opener = e2e.browser_opener()
+        opener = e2e.browser_opener(no_proxy=no_proxy)
+        exchange = partial(e2e.exchange, kid=kid)
+        revoke = partial(e2e.revoke, kid=kid)
         # All negative grants use the SAME exact pre-registered client ID,
         # not the separate 'ci-authcode-private-jwt' regression client.
         wrong_code, unused_verifier = e2e.browser.code_pkce(
             opener, username, user_password, SCOPE)
-        wrong_code_status, _ = e2e.exchange(
+        wrong_code_status, _ = exchange(
             opener, key, grant="authorization_code", code=wrong_code,
             verifier=secrets.token_urlsafe(48), client_id=CLIENT)
         must_reject(wrong_code_status, "EXACT_BAD_PKCE_VERIFIER")
         print("PASS EXACT CI: incorrect S256 code verifier rejected on exact client.")
 
         code, verifier = e2e.browser.code_pkce(opener, username, user_password, SCOPE)
-        status, tokens = e2e.exchange(
+        status, tokens = exchange(
             opener, key, grant="authorization_code", code=code,
             verifier=verifier, client_id=CLIENT)
         if status != 200 or not tokens:
@@ -161,7 +172,7 @@ def main():
             raise RuntimeError("EXACT_OFFLINE_REFRESH_MISSING")
         print("PASS EXACT CI: real Keycloak user consent, code, S256, synthetic signed assertion, exact aud and task-read scope.")
 
-        bad, _ = e2e.exchange(opener, key, grant="refresh_token",
+        bad, _ = exchange(opener, key, grant="refresh_token",
                                refresh=first, bad_auth=True, client_id=CLIENT)
         must_reject(bad, "EXACT_BAD_SIGNATURE")
         for kind, resource, scope in (
@@ -172,11 +183,11 @@ def main():
                 RESOURCE, "https://not-prp.staging.example.org/api/mcp"], SCOPE),
             ("FINANCE_SCOPE", RESOURCE, "openid offline_access prp.finance.read"),
         ):
-            status, _ = e2e.exchange(opener, key, grant="refresh_token",
+            status, _ = exchange(opener, key, grant="refresh_token",
                                      refresh=first, resource=resource,
                                      scope=scope, client_id=CLIENT)
             must_reject(status, "EXACT_" + kind)
-        status, tokens2 = e2e.exchange(
+        status, tokens2 = exchange(
             opener, key, grant="refresh_token", refresh=first, client_id=CLIENT)
         if status != 200 or not tokens2:
             raise RuntimeError("EXACT_OFFLINE_REFRESH_HTTP_" + str(status))
@@ -185,16 +196,32 @@ def main():
         second = tokens2.get("refresh_token")
         if not isinstance(second, str) or first == second or len(second) < 16:
             raise RuntimeError("EXACT_REFRESH_NOT_ROTATED")
-        replay, _ = e2e.exchange(opener, key, grant="refresh_token",
+        replay, _ = exchange(opener, key, grant="refresh_token",
                                  refresh=first, client_id=CLIENT)
         must_reject(replay, "EXACT_REFRESH_REPLAY")
-        e2e.revoke(opener, key, second, client_id=CLIENT)
-        post_revoke, _ = e2e.exchange(opener, key, grant="refresh_token",
+        revoke(opener, key, second, client_id=CLIENT)
+        post_revoke, _ = exchange(opener, key, grant="refresh_token",
                                      refresh=second, client_id=CLIENT)
         must_reject(post_revoke, "EXACT_REFRESH_AFTER_REVOKE")
-        e2e.rollback_exact_refresh_policy(token, originals)
-        print("PASS EXACT CI: task-only refresh, resource and scope denials, rotation, replay, revoke, policy rollback.")
-        print("NOTE: DISPOSABLE_TEST_CERT_ONLY; REAL_CHATGPT_JWKS_ASSERTION=UNVERIFIED; LIVE_REALM=UNCHANGED.")
+    finally:
+        try:
+            if cleanup_user and username is not None:
+                url = cimd.REALM_ADMIN + "/users?exact=true&username=" + quote(username, safe="")
+                status, _, raw = cimd.request(url, bearer=token)
+                matches = [u for u in json.loads(raw) if u.get("username") == username] if status == 200 else []
+                if len(matches) != 1:
+                    raise RuntimeError("CI_USER_CLEANUP_LOOKUP_FAILED")
+                status, _, _ = cimd.request(cimd.REALM_ADMIN + "/users/" + quote(matches[0]["id"], safe=""),
+                                            method="DELETE", bearer=token)
+                if status != 204:
+                    raise RuntimeError("CI_USER_CLEANUP_FAILED")
+                status, _, raw = cimd.request(url, bearer=token)
+                if status != 200 or any(u.get("username") == username for u in json.loads(raw)):
+                    raise RuntimeError("CI_USER_CLEANUP_NOT_VERIFIED")
+        finally:
+            e2e.rollback_exact_refresh_policy(token, originals)
+    print("PASS EXACT CI: task-only refresh, resource and scope denials, rotation, replay, revoke, policy rollback.")
+
 
 
 if __name__ == "__main__":

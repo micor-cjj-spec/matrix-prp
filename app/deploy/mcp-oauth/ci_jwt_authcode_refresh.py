@@ -15,7 +15,7 @@ from pathlib import Path
 import secrets
 import tempfile
 from urllib.parse import urlsplit
-from urllib.request import build_opener, HTTPCookieProcessor, HTTPRedirectHandler, Request
+from urllib.request import build_opener, HTTPCookieProcessor, HTTPRedirectHandler, Request, ProxyHandler
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 
@@ -41,7 +41,7 @@ class LocalRedirect(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, url)
 
 
-def browser_opener():
+def browser_opener(*, no_proxy=False):
     # Reuse the already green login/consent/PKCE form driver, but make its
     # issuer strictly the ephemeral loopback Keycloak.
     browser.ISSUER = ISSUER
@@ -55,7 +55,10 @@ def browser_opener():
     # disposable Keycloak loopback origin by LocalRedirect and request allowlist;
     # NEVER apply it to public or production HTTPS endpoints.
     policy = DefaultCookiePolicy(secure_protocols=("https", "wss", "http"))
-    return build_opener(HTTPCookieProcessor(CookieJar(policy=policy)), LocalRedirect())
+    handlers = [HTTPCookieProcessor(CookieJar(policy=policy)), LocalRedirect()]
+    if no_proxy:
+        handlers.insert(0, ProxyHandler({}))
+    return build_opener(*handlers)
 
 
 def classified_browser_request(opener, url, *, data=None, bearer=None, form=False, method=None):
@@ -270,14 +273,14 @@ def register_client(token, certificate, *, client_id=CLIENT, guarded=True):
 
 
 def exchange(opener, key, *, grant, code=None, verifier=None, refresh=None,
-             bad_auth=False, resource=RESOURCE, scope=SCOPE, client_id=CLIENT):
+             bad_auth=False, resource=RESOURCE, scope=SCOPE, client_id=CLIENT, kid=None):
     data = {
         "grant_type": grant,
         "client_id": client_id,
         "client_assertion_type": ASSERTION_TYPE,
         "client_assertion": assertion(
             key, issuer=client_id, subject=client_id,
-            replace_signature=bad_auth,
+            replace_signature=bad_auth, kid=kid,
         ),
     }
     if resource is not None:
@@ -371,11 +374,11 @@ def classify_unapproved_refresh(status, response, jwks, *, subject, prior_refres
     return "CANONICAL_AUDIENCE_ONLY_NO_ROTATION_PROOF"
 
 
-def revoke(opener, key, refresh, *, client_id=CLIENT):
+def revoke(opener, key, refresh, *, client_id=CLIENT, kid=None):
     data = {
         "client_id": client_id,
         "client_assertion_type": ASSERTION_TYPE,
-        "client_assertion": assertion(key, issuer=client_id, subject=client_id),
+        "client_assertion": assertion(key, issuer=client_id, subject=client_id, kid=kid),
         "token": refresh,
         "token_type_hint": "refresh_token",
     }
