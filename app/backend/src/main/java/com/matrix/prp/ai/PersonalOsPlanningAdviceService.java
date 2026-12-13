@@ -56,7 +56,7 @@ public final class PersonalOsPlanningAdviceService {
                          boolean dataWritten, String limitation) {}
     private record Grant(long userId, long goalId, boolean includeFacts,
                          PersonalOsPlanningPreviewService.Preview snapshot,
-                         String snapshotJson, String provider, String model, long expiresAtMillis) {}
+                         String snapshotJson, String provider, String model, boolean personalKey, long expiresAtMillis) {}
 
     private final PersonalOsPlanningPreviewService previewService;
     private final AiSettingsService settings;
@@ -98,7 +98,8 @@ public final class PersonalOsPlanningAdviceService {
         AiSettingsStore.Selection model = settings.selection(owner);
         String id = UUID.randomUUID().toString();
         Grant grant = new Grant(owner, goalId, includePersonalFacts, snapshot,
-            serialized, model.provider(), model.model(), System.currentTimeMillis() + TTL_MILLIS);
+            serialized, model.provider(), model.model(), settings.hasPersonalKey(owner, model.provider()),
+            System.currentTimeMillis() + TTL_MILLIS);
         if (!grants.putPreview(id, grant)) {
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
                 "Too many pending personal planning reviews");
@@ -141,6 +142,11 @@ public final class PersonalOsPlanningAdviceService {
         // Resolve a configured provider only after the grant and snapshot checks.
         // There is no free-form user prompt, chat history, tool planner or MCP access.
         AiSettingsService.Runtime runtime = settings.resolve(owner, grant.provider(), grant.model());
+        // Do not silently switch the approved credential source, even if
+        // provider and model are unchanged. No key material is stored in grants.
+        if (grant.personalKey() == runtime.legacy())
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "Model credential source changed; review again before external sharing");
         String month = YearMonth.now(ZoneOffset.UTC).toString();
         long reserved = Math.min(6_000, grant.snapshotJson().length() / 2L + OUTPUT_TOKENS + 256L);
         store.reserve(owner, month, reserved, userRequests, userTokens, globalRequests, globalTokens);

@@ -48,6 +48,7 @@ class PersonalOsChatExtractionServiceTest {
             List.of(new AiStore.Message(91L,"user",TEXT,LocalDateTime.now())));
         when(settings.selection(7L)).thenReturn(
             new AiSettingsStore.Selection("deepseek","deepseek-chat"));
+        when(settings.hasPersonalKey(7L,"deepseek")).thenReturn(true);
         when(settings.resolve(7L,"deepseek","deepseek-chat")).thenReturn(
             new AiSettingsService.Runtime(
                 AiProviderCatalog.require("deepseek"),"deepseek-chat","synthetic-secret",false));
@@ -192,6 +193,24 @@ class PersonalOsChatExtractionServiceTest {
             .satisfies(e -> assertThat(((ResponseStatusException)e).getStatusCode())
                 .isEqualTo(HttpStatus.BAD_GATEWAY));
         verify(store,never()).completed(anyLong(),anyString(),anyLong(),anyLong());
+    }
+
+    @Test void confirmedCredentialSourceCannotSwitchInEitherDirection() {
+        String personal=token();
+        when(settings.hasPersonalKey(7L,"deepseek")).thenReturn(false);
+        when(settings.resolve(7L,"deepseek","deepseek-chat")).thenReturn(new AiSettingsService.Runtime(
+            AiProviderCatalog.require("deepseek"),"deepseek-chat","synthetic-server",true));
+        assertThatThrownBy(() -> service.extract(personal)).isInstanceOfSatisfying(ResponseStatusException.class,
+            e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+        assertThatThrownBy(() -> service.extract(personal)).isInstanceOf(ResponseStatusException.class);
+        String server=token();
+        when(settings.hasPersonalKey(7L,"deepseek")).thenReturn(true);
+        when(settings.resolve(7L,"deepseek","deepseek-chat")).thenReturn(new AiSettingsService.Runtime(
+            AiProviderCatalog.require("deepseek"),"deepseek-chat","synthetic-personal",false));
+        assertThatThrownBy(() -> service.extract(server)).isInstanceOfSatisfying(ResponseStatusException.class,
+            e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+        verifyNoInteractions(gateway);
+        verify(store,never()).reserve(anyLong(),anyString(),anyLong(),anyInt(),anyLong(),anyInt(),anyLong());
     }
 
     @Test void singleUseTokenCannotBeSpentAfterModelChange() {

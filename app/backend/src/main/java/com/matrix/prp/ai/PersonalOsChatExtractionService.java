@@ -62,7 +62,7 @@ public final class PersonalOsChatExtractionService {
                              String provider, String model, List<Suggested> candidates,
                              boolean saved, String limitation) {}
     private record Grant(long owner, String conversationId, long messageId,
-                         String messageText, String provider, String model, long expiresAtMillis) {}
+                         String messageText, String provider, String model, boolean personalKey, long expiresAtMillis) {}
 
     private final AiStore conversations;
     private final AiSettingsService settings;
@@ -107,7 +107,7 @@ public final class PersonalOsChatExtractionService {
         var chosen=settings.selection(owner);
         String id=UUID.randomUUID().toString();
         var grant=new Grant(owner,conversationId,messageId,message.content(),
-            chosen.provider(),chosen.model(),System.currentTimeMillis()+TTL_MS);
+            chosen.provider(),chosen.model(),settings.hasPersonalKey(owner,chosen.provider()),System.currentTimeMillis()+TTL_MS);
         if (!grants.putPreview(id,grant))
             throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,"Too many pending knowledge reviews");
         return new Preview(id,conversationId,messageId,message.content(),
@@ -141,6 +141,11 @@ public final class PersonalOsChatExtractionService {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                 "Message changed; review again before external sharing");
         AiSettingsService.Runtime provider=settings.resolve(owner,grant.provider(),grant.model());
+        // The resolved runtime, not a second independent store lookup, determines
+        // the actual credential source used by the outbound call.
+        if (grant.personalKey() == provider.legacy())
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "Model credential source changed; review again before external sharing");
         String month=YearMonth.now(ZoneOffset.UTC).toString();
         long reserved=Math.min(6000L,grant.messageText().length()/2L+OUTPUT_TOKENS+256L);
         conversations.reserve(owner,month,reserved,perUserRequests,perUserTokens,globalRequests,globalTokens);

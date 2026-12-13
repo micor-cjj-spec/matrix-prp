@@ -48,6 +48,7 @@ class PersonalOsPlanningAdviceServiceTest {
     private void selected(long user) {
         when(settings.selection(user))
             .thenReturn(new AiSettingsStore.Selection("deepseek", "deepseek-chat"));
+        when(settings.hasPersonalKey(user, "deepseek")).thenReturn(true);
         when(settings.resolve(user, "deepseek", "deepseek-chat"))
             .thenReturn(new AiSettingsService.Runtime(
                 AiProviderCatalog.require("deepseek"), "deepseek-chat", "synthetic-key", false));
@@ -120,6 +121,24 @@ class PersonalOsPlanningAdviceServiceTest {
         verifyNoInteractions(gateway, store);
         assertThatThrownBy(() -> advice.suggest(51, token))
             .isInstanceOf(ResponseStatusException.class);
+    }
+
+    @Test void confirmedCredentialSourceCannotSwitchInEitherDirection() {
+        as(7);
+        selected(7);
+        when(previews.preview(51,false)).thenReturn(snapshot("Goal"));
+        var personal=advice.confirm(51,advice.preview(51,false).previewId()).modelToken();
+        when(settings.hasPersonalKey(7L,"deepseek")).thenReturn(false);
+        when(settings.resolve(7L,"deepseek","deepseek-chat")).thenReturn(new AiSettingsService.Runtime(
+            AiProviderCatalog.require("deepseek"),"deepseek-chat","synthetic-server",true));
+        assertThatThrownBy(() -> advice.suggest(51,personal)).isInstanceOfSatisfying(ResponseStatusException.class,
+            e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+        assertThatThrownBy(() -> advice.suggest(51,personal)).isInstanceOf(ResponseStatusException.class);
+        var server=advice.confirm(51,advice.preview(51,false).previewId()).modelToken();
+        selected(7);
+        assertThatThrownBy(() -> advice.suggest(51,server)).isInstanceOfSatisfying(ResponseStatusException.class,
+            e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+        verifyNoInteractions(gateway,store);
     }
 
     @Test void modelSelectionChangeInvalidatesApprovedToken() {
