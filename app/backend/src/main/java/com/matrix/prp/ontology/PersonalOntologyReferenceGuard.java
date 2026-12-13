@@ -52,6 +52,19 @@ public final class PersonalOntologyReferenceGuard {
         if (rows.isEmpty()) throw notFound();
     }
 
+    /** Current read for mutation paths already holding the owner mutex. */
+    public void requireOwnedGoalForMutation(String reference) {
+        if (reference == null || !reference.matches("[1-9][0-9]{0,18}"))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid Personal OS entity reference");
+        final long id;
+        try { id = Long.parseLong(reference); }
+        catch (NumberFormatException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid Personal OS entity reference");
+        }
+        if (jdbc.queryForList("SELECT 1 FROM prp_goals WHERE id=? AND user_id=? AND deleted=0 LIMIT 1 FOR UPDATE",
+                Integer.class,id,CurrentUser.id()).isEmpty()) throw notFound();
+    }
+
     /**
      * Verifies a chat source belongs to the CURRENT owner, is a USER message,
      * and its conversation has not been deleted. No AI-supplied owner IDs.

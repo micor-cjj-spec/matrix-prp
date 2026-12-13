@@ -259,7 +259,8 @@ public class PersonalMemoryService {
 
     @Transactional
     public Memory proposeReplacement(long oldId, Proposed proposal) {
-        Memory previous=get(oldId);
+        lockOwnerForKnowledgeMutation();
+        Memory previous=getForMutation(oldId);
         if (!"CONFIRMED".equals(previous.status())) throw conflict("Only confirmed facts can be replaced");
         if (proposal == null || previous.subjectType() != proposal.subjectType()
                 || !Objects.equals(previous.subjectRef(),proposal.subjectRef())
@@ -277,15 +278,17 @@ public class PersonalMemoryService {
         boolean goalEdge = p != null && p.objectType() == NodeType.GOAL
             && ((p.subjectType() == NodeType.TASK && p.predicate() == Relation.ADVANCES)
                 || (p.subjectType() == NodeType.REVIEW && p.predicate() == Relation.EVALUATES));
-        if (goalEdge) lockOwnerForKnowledgeMutation();
+        boolean goalEndpoint = p != null && (p.subjectType()==NodeType.GOAL || p.objectType()==NodeType.GOAL);
+        if (goalEndpoint) lockOwnerForKnowledgeMutation();
         validate(p);
+        if (goalEndpoint) requireCurrentGoalEndpoints(p.subjectType(),p.subjectRef(),p.objectType(),p.objectRef());
         String origin=forcedOrigin!=null?forcedOrigin:
             p.sourceType()==EvidenceSource.USER_INPUT?"USER_CONFIRMED":"BUSINESS_REFERENCE";
         long owner=CurrentUser.id();
-        List<Long> priorIds = db.query("SELECT id FROM prp_personal_assertions"
-            + " WHERE user_id=? AND request_key=? LIMIT 1",
-            (rs,row)->rs.getLong(1),owner,p.requestKey());
-        if (!priorIds.isEmpty()) return matchingReplay(get(priorIds.get(0)),p,supersedes,origin);
+        List<Memory> prior = db.query("SELECT "+COLS+" FROM prp_personal_assertions"
+            + " WHERE user_id=? AND request_key=? LIMIT 1"+(goalEndpoint?" FOR UPDATE":""),
+            MAPPER,owner,p.requestKey());
+        if (!prior.isEmpty()) return matchingReplay(prior.get(0),p,supersedes,origin);
         if (goalEdge) {
             // Same-key replay above is allowed; different keys for the same
             // owner-specific TASK/REVIEW -> GOAL edge are not. Relation and
@@ -293,7 +296,7 @@ public class PersonalMemoryService {
             List<Long> edges = db.query("SELECT id FROM prp_personal_assertions"
                 + " WHERE user_id=? AND subject_type=? AND subject_ref=?"
                 + " AND predicate=? AND object_type='GOAL'"
-                + " AND object_ref=? AND status IN ('PENDING','CONFIRMED') LIMIT 1",
+                + " AND object_ref=? AND status IN ('PENDING','CONFIRMED') LIMIT 1 FOR UPDATE",
                 (rs,row)->rs.getLong(1),owner,p.subjectType().name(),
                 p.subjectRef(),p.predicate().name(),p.objectRef());
             if (!edges.isEmpty()) {
@@ -302,7 +305,7 @@ public class PersonalMemoryService {
                 // payload resumes the original PENDING/CONFIRMED assertion.
                 // matchingReplay rejects changed evidence, dates or sensitivity.
                 // The owner must still explicitly confirm a PENDING assertion.
-                return matchingReplay(get(edges.get(0)),p,supersedes,origin);
+                return matchingReplay(getForMutation(edges.get(0)),p,supersedes,origin);
             }
         }
         // Avoid obvious duplicates before any AI-suggested memory can be queued.
@@ -384,7 +387,8 @@ public class PersonalMemoryService {
         // Before ANY consistent-read SELECT: otherwise REPEATABLE READ can
         // retain a stale snapshot from before waiting for the owner lock.
         lockOwnerForKnowledgeMutation();
-        Memory m=get(id);
+        Memory m=getForMutation(id);
+        requireCurrentGoalEndpoints(m.subjectType(),m.subjectRef(),m.objectType(),m.objectRef());
         if("CONFIRMED".equals(m.status())) return m;
         if(!"PENDING".equals(m.status())) throw conflict("Memory is no longer pending");
         assertions.requireValid(toCandidate(m));
@@ -518,6 +522,17 @@ public class PersonalMemoryService {
             "SELECT id FROM prp_users WHERE id=? FOR UPDATE",Long.class,owner);
         if (locked==null || locked.longValue()!=owner)
             throw conflict("Personal knowledge owner is no longer available");
+    }
+
+    private Memory getForMutation(long id) {
+        positive(id);
+        return db.query("SELECT "+COLS+" FROM prp_personal_assertions WHERE id=? AND user_id=? LIMIT 1 FOR UPDATE",
+            MAPPER,id,CurrentUser.id()).stream().findFirst().orElseThrow(PersonalMemoryService::notFound);
+    }
+
+    private void requireCurrentGoalEndpoints(NodeType subject,String subjectRef,NodeType object,String objectRef) {
+        if (subject==NodeType.GOAL) references.requireOwnedGoalForMutation(subjectRef);
+        if (object==NodeType.GOAL) references.requireOwnedGoalForMutation(objectRef);
     }
 
     private static PersonalOntologyAssertionGuard.Candidate toCandidate(Memory m) {
