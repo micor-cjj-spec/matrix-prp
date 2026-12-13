@@ -7,7 +7,6 @@ import com.matrix.prp.wellness.*;
 import com.matrix.prp.wellness.WellnessModels.*;
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.*;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -40,8 +39,8 @@ class McpWellnessDatabaseIT {
         as(owner);
     }
     void as(UserAccount user) { SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(user.profile(),null,List.of())); }
-    // The wellness API uses the owner's timezone (default Asia/Shanghai), not the CI runner's UTC date.
-    LocalDate ownerToday() { return LocalDate.now(ZoneId.of(wellness.profile().timezone())); }
+    // Keep test dates aligned with WellnessService.metrics(), which filters by the owner's timezone.
+    LocalDate ownerToday() { return LocalDate.now(java.time.ZoneId.of(wellness.profile().timezone())); }
     @AfterEach void clear() { SecurityContextHolder.clearContext(); }
     McpWellnessSupport.Input input(String entity,String note) {
         return switch(entity) {

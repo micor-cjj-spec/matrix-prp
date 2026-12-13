@@ -1,5 +1,8 @@
 # MCP #218 独立目标实施包交接单（非安装工件）
 
+> **2026-12-13 历史保全声明：** 以下独立 Canary 是旧拓扑的离线准备设计，不是当前 V31 共享 Staging 实施规范。#533 已正式合并源码；#552 承接真实 OAuth、恢复、双账号与撤销验收。禁止依此建立、安装或启用另一个 Realm、客户端、主机、DNS 或授权。仅保留历史方案和测试证据，不能替代现行治理或现场批准。
+
+
 > **REVIEW_ONLY / NOT_DEPLOYABLE / G0_B2_NO_GO / NO_AUTHORIZATION**
 > 本文件只定义给实施人、环境负责人和审批人交接的配置与证据。它不是 Compose、Keycloak Realm import、Ingress manifest、数据库迁移或远程执行脚本；任何人均不得把本文件、其他 Draft PR 或 CI PASS 视为安装/合并许可。
 >
