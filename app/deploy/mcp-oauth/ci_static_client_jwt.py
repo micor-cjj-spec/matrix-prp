@@ -120,9 +120,11 @@ def verify_persisted_audience(token):
 
 
 def assertion(key, *, aud=TOKEN_ENDPOINT, issuer=CLIENT, subject=CLIENT, expires=60,
-              replace_signature=False):
+              replace_signature=False, kid=None):
     issued = int(time.time())
     header = {"alg": "RS256", "typ": "JWT"}
+    if kid is not None:
+        header["kid"] = kid
     body = {
         "iss": issuer, "sub": subject, "aud": aud,
         "iat": issued, "nbf": issued - 2, "exp": issued + expires,
