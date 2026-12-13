@@ -2,7 +2,7 @@
   "schema": "prp.observability.acceptance-evidence.v1",
   "scope": "CI_ONLY_NOT_DEPLOYMENT_AUTHORIZATION",
   "canonical_source": "fb144920b0befbabcf86fbc8a38dc690a469f203",
-  "as_of": "2026-12-13T04:44:18Z",
+  "as_of": "2026-12-13T04:53:21Z",
   "status": "BLOCKED",
   "evidence": {
     "grafana": {
@@ -15,7 +15,10 @@
       "image_tar_sha256": "6aa88d8066e43d44fd4679afc67546d4e15d47d5b90b992c77d67f66e550f158",
       "image_config": "sha256:839f6a684ce7527f375b972a6af3c73311a1ca3111006114113c4b0b2f685d30",
       "expires_at": "2026-12-26T18:53:06Z",
-      "registry_manifest": null
+      "registry_manifest": null,
+      "artifact_name": "obs-grafana-tested-49011061136-1",
+      "artifact_size": 351538299,
+      "checkout": "06f15b4358a6e1fbb75dbc95ae74c4896dd2cf2d"
     },
     "alertmanager": {
       "status": "PASS",
@@ -27,7 +30,10 @@
       "image_tar_sha256": "28ef54e5b7e50af95b26a753a6a41362e0693ab86de51fd661d38116c08c50f5",
       "image_config": "sha256:60b853bb2cc6777a5681809615064c51c19296b46923753a0ee1091a5ed931b7",
       "expires_at": "2026-12-26T18:24:24Z",
-      "registry_manifest": null
+      "registry_manifest": null,
+      "artifact_name": "obs-alertmanager-tested-49009210199-1",
+      "artifact_size": 87232042,
+      "checkout": "311a490c0161fa10960f7324e34a869e2d3905bc"
     },
     "loki": {
       "status": "PASS_SYNTHETIC_RETENTION_AND_RECREATE",
@@ -71,6 +77,14 @@
         16632842023,
         16632390260
       ]
+    },
+    "alloy_durability": {
+      "status": "PENDING_ACCEPTED_ARTIFACT",
+      "workflow": ".github/workflows/prp-observability-patched-alloy-durability.yml",
+      "workflow_blob": "b5d249b119957fd6127df18c5ee4f50650e2cc46",
+      "prepared_commit": "63f915aed1647fc52b2512520f5c570aa875c5df",
+      "scope": "Exact retained image, original P5 projection, persistent named volume recreate, no lost or duplicate rows; not actual host acceptance",
+      "artifact": null
     }
   },
   "remaining": [
