@@ -2,7 +2,7 @@
   "schema": "prp.observability.acceptance-evidence.v1",
   "scope": "CI_ONLY_NOT_DEPLOYMENT_AUTHORIZATION",
   "canonical_source": "fb144920b0befbabcf86fbc8a38dc690a469f203",
-  "as_of": "2026-12-13T05:13:20Z",
+  "as_of": "2026-12-13T06:29:09Z",
   "status": "BLOCKED",
   "evidence": {
     "grafana": {
@@ -104,17 +104,38 @@
       "head": "05201a03f30e3b165ed8b93b195196be560208c3"
     },
     "convergence_p2": {
-      "status": "PENDING_SCOPE_ADAPTATION",
+      "status": "PASS",
       "failed_run": 49069968011,
       "failed_job": 150941001442,
       "reason": "historical exact 135-path scope excluded seventeen convergence-only additions; all 36 source blobs passed",
-      "canonical_source_blob": "cb4c1033e928c0dbd16ea9e0959e6bac4b3467a1"
+      "canonical_source_blob": "cb4c1033e928c0dbd16ea9e0959e6bac4b3467a1",
+      "head": "1df25229dd73828bdfb42a22a94aefdab7d06c1e",
+      "run": 49071683551,
+      "integrated_run": 49070878999,
+      "source_scope": 152,
+      "historical_source_blobs": 36,
+      "scrape_jobs": 7,
+      "dashboard_queries": 30,
+      "reviewed_config_checks": "PASS",
+      "rate_readiness": "PASS"
+    },
+    "formal_candidate_regression": {
+      "status": "PASS",
+      "head": "1df25229dd73828bdfb42a22a94aefdab7d06c1e",
+      "pr": 543,
+      "base": "4397169413cd1c43844c7ac21fddc3016e5dfcba",
+      "full_ci_run": 49071683795,
+      "full_ci_jobs": 30,
+      "full_ci_pass": 30,
+      "supporting_workflows_pass": 20,
+      "integration_pr": 568,
+      "integration_workflows_pass": 9,
+      "scope": "Historical accepted source baseline, not a claim for subsequent HEAD; baseline P1 does not substitute for patched image regression"
     }
   },
   "remaining": [
-    "Resolve exact P2 source-scope extension and validate reviewed Prometheus/Blackbox configs on integrated candidate",
-    "Review/preserve accepted image bytes before artifact expiry; no registry manifest for derived images yet",
-    "Integrate final reviewed configuration and source into formal candidate; exact-head full regression",
+    "Preserve exact accepted derived image bytes before artifact expiry; registry manifest and approved repository remain unassigned",
+    "Complete final release configuration binding to approved registry manifests and rerun exact-head CI; no config digest as deployment image reference",
     "Independent P4 review and live issuer/client/subject/audience/Tunnel; Owner fixed-query gateway mandatory, native offset strict boundary not established",
     "Real P1 host capacity and 24h pilot, P2 metrics credentials isolation, P3 external alert delivery, P5 sanitized producers/auth/TLS/disk sizing, P6 actual administrator login"
   ],
@@ -131,8 +152,14 @@
       "release_window": "NO_ACTIVE_CUTOVER; FRESH_SERIAL_ADMISSION_REQUIRED",
       "execution_transport_issue": 506,
       "execution_transport_comment": 7665620027,
-      "execution_transport": "LIVE_BLOCKED; NO_SUPPORTED_DIRECT_HOST_TERMINAL"
-    }
+      "execution_transport": "LIVE_BLOCKED; NO_SUPPORTED_DIRECT_HOST_TERMINAL",
+      "latest_capacity_comment": 7666452801,
+      "latest_oauth_comment": 7667451765
+    },
+    "last_observed_at": "2026-12-13T05:06:11Z",
+    "last_observed_mem_available_mib": 2584,
+    "last_observed_swap_used_mib": 1412,
+    "last_observed_free_gib_rounded": 15
   },
   "production_lock": "UNCHANGED",
   "deployment_authorized": false,
@@ -167,5 +194,71 @@
       "reported_high_critical": 0,
       "scope": "Historical exact digest scan and canonical isolated smoke/native binary pilot; not current host admission"
     }
+  },
+  "reviewed_image_configuration": {
+    "status": "BLOCKED_PENDING_REGISTRY_AND_LIVE_APPROVAL",
+    "platform": "linux/amd64",
+    "scope": "Candidate image identity mapping, not executable deployment configuration. Do not use historical baseline test references as release selections.",
+    "checked_artifact_metadata_at": "2026-12-13T06:29:09Z",
+    "upstream": {
+      "prometheus": {
+        "immutable_image": "prom/prometheus-linux-amd64@sha256:295d34eaac6077215ba64a18e08775dfe634edbce2415dae00e907d561150d80",
+        "config_id": "sha256:6b80d1bfeb2301fb093d7ee42e312d017322b7b784b0c563a8e3850cd1227cba"
+      },
+      "blackbox": {
+        "immutable_image": "prom/blackbox-exporter-linux-amd64@sha256:6b07c4760f020098847e3b300b059dfbef8281bdbe10863f548aa9dbac8fa2f0",
+        "config_id": "sha256:202d95990ea152bd5910ad1637338b15ccf0f8ca9ac3880a1d9e9968e96cceb7"
+      },
+      "node_exporter": {
+        "immutable_image": "quay.io/prometheus/node-exporter@sha256:011e2d12c5bff759b90804bda642664775d7b4b127bf5148539bb82d3f590bb7",
+        "config_id": "sha256:03c2e491248dc920f130c074c75c2aa7509ec36b82012b61fcf7636d664fafc8"
+      },
+      "loki": {
+        "immutable_image": "grafana/loki@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e",
+        "config_id": "sha256:d19c30c3537546ddcc49f437eeb70d730e9eae7f87abeadd97fab83a1cd8844b"
+      }
+    },
+    "derived": {
+      "grafana": {
+        "artifact_id": 16632842023,
+        "zip_sha256": "6d02ca0628e827323cacb3629bae5e44b02b2fdc99d01227216b5b218a247a35",
+        "tar_sha256": "6aa88d8066e43d44fd4679afc67546d4e15d47d5b90b992c77d67f66e550f158",
+        "config_id": "sha256:839f6a684ce7527f375b972a6af3c73311a1ca3111006114113c4b0b2f685d30",
+        "registry_image": null,
+        "registry_manifest": null,
+        "expires_at": "2026-12-26T18:53:06Z",
+        "metadata_verified_unexpired": true
+      },
+      "alertmanager": {
+        "artifact_id": 16632390260,
+        "zip_sha256": "0df3014a255b28ae483c304ab12dd98153209471180af6626b1cc53403f46570",
+        "tar_sha256": "28ef54e5b7e50af95b26a753a6a41362e0693ab86de51fd661d38116c08c50f5",
+        "config_id": "sha256:60b853bb2cc6777a5681809615064c51c19296b46923753a0ee1091a5ed931b7",
+        "registry_image": null,
+        "registry_manifest": null,
+        "expires_at": "2026-12-26T18:24:24Z",
+        "metadata_verified_unexpired": true
+      },
+      "alloy": {
+        "artifact_id": 16657224699,
+        "zip_sha256": "dbc63db54855ba78388ff6438116cda0b02f0a5741d64e0860e05aa3c7be5127",
+        "tar_sha256": "0a79812bad722c47bfed6b4cfd6867b5c60d23a8b212a2b65f8b6e27d993dfad",
+        "config_id": "sha256:95c2f218b2226c76960529804530637af61626f850092b5c7677c0cf5e295ccf",
+        "registry_image": null,
+        "registry_manifest": null,
+        "expires_at": "2026-12-27T05:04:57Z",
+        "metadata_verified_unexpired": true
+      }
+    },
+    "pilot": {
+      "PRP_MON_PROM_IMAGE": "prom/prometheus-linux-amd64@sha256:295d34eaac6077215ba64a18e08775dfe634edbce2415dae00e907d561150d80",
+      "PRP_MON_GRAF_IMAGE": null,
+      "production_or_host_start_authorized": false
+    },
+    "constraints": [
+      "Only approved registry repository plus actual immutable manifest digest may fill a deployment image reference",
+      "Preserve source artifact bytes and verify config/layers after registry roundtrip; no rebuild substitution",
+      "No publication, deployment, host start, or release-lock change authorized by this mapping"
+    ]
   }
 }
