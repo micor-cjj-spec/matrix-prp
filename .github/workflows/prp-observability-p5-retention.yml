@@ -78,6 +78,7 @@ jobs:
               run("docker","create","--name",name,"--pull","never","--network",net,"--user","65532:65532",
                   "--read-only","--cap-drop","ALL","--security-opt","no-new-privileges","--memory","512m",
                   "--memory-swap","512m","--cpus","0.75","--pids-limit","128",
+                  "--tmpfs","/tmp:rw,noexec,nosuid,nodev,size=32m,uid=65532,gid=65532,mode=0700",
                   "--mount","type=volume,src="+vol+",dst=/tmp/loki,volume-nocopy",
                   "--mount","type=bind,src="+str(p)+",dst=/etc/loki/ci.yml,readonly",
                   ref,"-config.file=/etc/loki/ci.yml",*flags)
