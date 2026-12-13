@@ -344,10 +344,13 @@ public class PersonalMemoryService {
         } catch (DataIntegrityViolationException race) {
             // Two simultaneous retries may pass the initial SELECT. The
             // unique (user_id,request_key) constraint is final authority.
-            List<Long> ids = db.query("SELECT id FROM prp_personal_assertions"
-                + " WHERE user_id=? AND request_key=? LIMIT 1",
-                (rs,row)->rs.getLong(1),owner,p.requestKey());
-            if (!ids.isEmpty()) return matchingReplay(get(ids.get(0)),p,supersedes,origin);
+            // Under REPEATABLE READ a consistent read can still miss the winner.
+            // Read the complete owner-scoped row with a current read; another
+            // plain get() would reintroduce the old snapshot.
+            List<Memory> existing = db.query("SELECT "+COLS+" FROM prp_personal_assertions"
+                + " WHERE user_id=? AND request_key=? LIMIT 1 FOR UPDATE",
+                MAPPER,owner,p.requestKey());
+            if (!existing.isEmpty()) return matchingReplay(existing.get(0),p,supersedes,origin);
             throw race;
         }
         Number key=keys.getKey();

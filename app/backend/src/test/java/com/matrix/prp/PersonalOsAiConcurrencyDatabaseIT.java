@@ -8,6 +8,7 @@ import static com.matrix.prp.ontology.PersonalOntology.Relation.PREFERS;
 import static com.matrix.prp.ontology.PersonalOntology.Sensitivity.RESTRICTED;
 import static com.matrix.prp.ontology.PersonalOntology.Sensitivity.NORMAL;
 import static com.matrix.prp.ontology.PersonalOntologyAssertionGuard.EvidenceSource.CHAT_MESSAGE;
+import static com.matrix.prp.ontology.PersonalOntologyAssertionGuard.EvidenceSource.USER_INPUT;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -166,6 +167,75 @@ class PersonalOsAiConcurrencyDatabaseIT {
         } finally {
             SecurityContextHolder.clearContext();
             jdbc.update("DELETE FROM prp_goals WHERE user_id=?",id);
+            jdbc.update("DELETE FROM prp_users WHERE id=?",id);
+        }
+    }
+
+    private long proposeFromMissingSnapshot(long owner, PersonalMemoryService.Proposed request,
+                                           CountDownLatch snapshots) {
+        var transaction = new TransactionTemplate(transactions);
+        transaction.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        return transaction.execute(status -> {
+            assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM prp_personal_assertions WHERE user_id=? AND request_key=?",
+                Integer.class, owner, request.requestKey())).isZero();
+            snapshots.countDown();
+            try {
+                if (!snapshots.await(15, TimeUnit.SECONDS))
+                    throw new IllegalStateException("Both memory snapshots must precede insert");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Memory race interrupted", e);
+            }
+            return memories.propose(request).id();
+        });
+    }
+
+    private PersonalMemoryService.Proposed ordinaryMemory(long owner, String value, String key) {
+        return new PersonalMemoryService.Proposed(PERSON, Long.toString(owner), HAS_BACKGROUND,
+            LITERAL, null, value, USER_INPUT, null, null, null, NORMAL, key);
+    }
+
+    @Test void concurrentOrdinaryMemoryRetriesReturnWinnerOrPayloadConflict() throws Exception {
+        String database=jdbc.execute((ConnectionCallback<String>) connection ->
+            connection.getMetaData().getURL());
+        if (!"true".equals(System.getenv("GITHUB_ACTIONS"))
+                || !"Linux".equals(System.getenv("RUNNER_OS"))
+                || database==null || !database.matches(
+                    "jdbc:mysql://(localhost|127\\.0\\.0\\.1):3306/matrix_prp(\\?.*)?"))
+            throw new SecurityException("DISPOSABLE_PERSONAL_OS_MEMORY_MYSQL_ONLY");
+
+        UserAccount owner=users.create(key("memory_ci_"),"Synthetic Memory Owner",
+            "CI-only-irrelevant-password-hash",false);
+        long id=owner.id();
+        try {
+            String identicalKey=key("memory_same_");
+            var same=ordinaryMemory(id,"Synthetic same memory",identicalKey);
+            var sameSnapshots=new CountDownLatch(2);
+            var identical=race(owner,
+                ()->proposeFromMissingSnapshot(id,same,sameSnapshots),
+                ()->proposeFromMissingSnapshot(id,same,sameSnapshots));
+            assertThat(identical.get(0)).isPositive();
+            assertThat(identical.get(1)).isEqualTo(identical.get(0));
+            assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM prp_personal_assertions WHERE user_id=? AND request_key=? AND status='PENDING'",
+                Integer.class,id,identicalKey)).isEqualTo(1);
+
+            String conflictKey=key("memory_conflict_");
+            var first=ordinaryMemory(id,"Synthetic first memory",conflictKey);
+            var second=ordinaryMemory(id,"Synthetic conflicting memory",conflictKey);
+            var conflictSnapshots=new CountDownLatch(2);
+            var conflicting=race(owner,
+                ()->proposeFromMissingSnapshot(id,first,conflictSnapshots),
+                ()->proposeFromMissingSnapshot(id,second,conflictSnapshots));
+            assertThat(conflicting).contains(-409L);
+            assertThat(conflicting.stream().filter(n->n>0).count()).isEqualTo(1);
+            assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM prp_personal_assertions WHERE user_id=? AND request_key=? AND status='PENDING'",
+                Integer.class,id,conflictKey)).isEqualTo(1);
+        } finally {
+            SecurityContextHolder.clearContext();
+            jdbc.update("DELETE FROM prp_personal_assertions WHERE user_id=?",id);
             jdbc.update("DELETE FROM prp_users WHERE id=?",id);
         }
     }
