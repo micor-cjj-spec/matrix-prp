@@ -24,7 +24,8 @@ SNAPSHOT = re.compile(r"[0-9A-Fa-f]+-[0-9A-Fa-f]+-[0-9]+")
 SETTINGS = """SET LOCAL search_path=pg_catalog;
 SET LOCAL TimeZone='UTC'; SET LOCAL DateStyle='ISO, YMD';
 SET LOCAL IntervalStyle='iso_8601'; SET LOCAL bytea_output='hex';
-SET LOCAL extra_float_digits=3; SET LOCAL statement_timeout='30s';"""
+SET LOCAL extra_float_digits=3; SET LOCAL standard_conforming_strings=on;
+SET LOCAL statement_timeout='30s';"""
 CATALOG = """SELECT json_build_array(n.nspname,c.relname,c.relkind,c.relpersistence,
 c.relrowsecurity,c.relforcerowsecurity)::text
 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -118,20 +119,31 @@ def snapshot(db):
     finally:
         s.close()
 
-def inventory(s):
+def inventory(s, *, quiescent_sequences=False):
     raw = s.query(CATALOG, MAX_TABLES+1)
     require(0 < len(raw) <= MAX_TABLES, "TABLE_COUNT_BOUND")
     result = {}
     for row in raw:
         schema, table, kind, persistence, rls, force_rls = json.loads(row)
-        require(kind == "r" and persistence == "p" and
-                not rls and not force_rls, "UNSUPPORTED_RELATION")
         qname = ident(schema)+"."+ident(table)
         key = (schema, table)
         require(key not in result, "DUPLICATE_TABLE")
+        # Sequences are non-MVCC; only a stopped synthetic application with
+        # exclusive access can use this optional CI mode. Compare before/after
+        # dump as well as restore. The flag is NOT proof of host quiescence.
+        if kind == "S" and persistence == "p" and quiescent_sequences:
+            metadata = s.query("SELECT json_build_array(seqtypid::regtype::text,"
+                               "seqstart,seqincrement,seqmax,seqmin,seqcache,seqcycle)::text "
+                               "FROM pg_sequence WHERE seqrelid="+literal(qname)+"::regclass;")
+            value = s.query("SELECT json_build_array(last_value,is_called)::text FROM "+qname+";")
+            require(len(metadata)==len(value)==1, "SEQUENCE_STATE")
+            result[key] = ("sequence", metadata[0], value[0])
+            continue
+        require(kind == "r" and persistence == "p" and
+                not rls and not force_rls, "UNSUPPORTED_RELATION")
         # Include physical column order and formatted type, nullability,
         # generated/identity flags and defaults. Deliberately not full DDL.
-        cols = s.query("SELECT json_build_array(attnum,attname,"
+        cols = s.query("SELECT json_build_array(row_number() OVER(ORDER BY attnum),attname,"
                        "format_type(atttypid,atttypmod),attnotnull,"
                        "attidentity,attgenerated,"
                        "pg_get_expr(d.adbin,d.adrelid))::text "
@@ -148,8 +160,16 @@ def inventory(s):
                          " AS t ORDER BY h LIMIT "+str(MAX_ROWS+1)+";")
         require(len(hashes) <= MAX_ROWS and all(HEX.fullmatch(h) for h in hashes),
                 "ROW_BOUND_OR_HASH")
-        result[key] = (len(hashes), digest_lines(hashes),
-                       hashlib.sha256(("\n".join(cols)+"\n").encode("utf-8")).hexdigest())
+        definitions = s.query("SELECT json_build_array('constraint',conname,"
+                              "pg_get_constraintdef(oid,true),convalidated)::text "
+                              "FROM pg_constraint WHERE conrelid="+literal(qname)+"::regclass "
+                              "UNION ALL SELECT json_build_array('index',i.relname,"
+                              "pg_get_indexdef(x.indexrelid),x.indisvalid)::text "
+                              "FROM pg_index x JOIN pg_class i ON i.oid=x.indexrelid "
+                              "WHERE x.indrelid="+literal(qname)+"::regclass;", 4096)
+        schema_hash = hashlib.sha256(json.dumps([cols,sorted(definitions)],
+            ensure_ascii=True,separators=(",",":")).encode("ascii")).hexdigest()
+        result[key] = (len(hashes), digest_lines(hashes), schema_hash)
     return result
 
 def require_match(a,b):
