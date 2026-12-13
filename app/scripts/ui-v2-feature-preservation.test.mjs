@@ -109,3 +109,79 @@ test('native mobile video and AI interactions remain available after visual upda
     'chat-bubble', 'chat-input', 'history-button'
   ], 'mobile AI')
 })
+
+
+test('screen readers can identify each home task completion action', () => {
+  assert.ok(home.includes(`:aria-label="'完成任务：' + task.title"`),
+    'each task row must expose its own title to assistive technology')
+  assert.ok(!home.includes('aria-label="完成任务"'),
+    'ambiguous repeated task-action labels are not allowed')
+})
+
+test('sidebar supporting labels maintain WCAG AA contrast at both gradient stops', () => {
+  const luminance = hex => {
+    const rgb = hex.slice(1).match(/.{2}/g).map(value => parseInt(value, 16) / 255)
+    const linear = rgb.map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+    return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722
+  }
+  const contrastRatio = (a, b) => {
+    const [x, y] = [luminance(a), luminance(b)]
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
+  }
+  for (const selector of [
+    '.prp-shell .prp-brand .brand-copy small',
+    '.prp-shell .nav-caption',
+  ]) {
+    const declaration = theme.split(selector + ' {')[1]?.split('}')[0]
+    const color = declaration?.match(/(?:^|;)\s*color:\s*(#[0-9a-fA-F]{6})/)?.[1]
+    assert.ok(color, 'missing sidebar text color for ' + selector)
+    for (const background of ['#f0f4ec', '#f7f9f3']) {
+      assert.ok(contrastRatio(color, background) >= 4.5,
+        selector + ' does not meet 4.5:1 contrast on ' + background)
+    }
+  }
+})
+
+test('mobile PWA permits native pinch zoom without losing iOS safe areas', () => {
+  const html = source('web/index.html')
+  const globalCss = source('web/src/styles/main.css')
+  const viewport = html.match(/<meta name="viewport" content="([^"]+)"/)?.[1] ?? ''
+  const restrictedViewport = text =>
+    /(?:^|,)\s*(?:maximum-scale|minimum-scale|user-scalable)\s*=/.test(text)
+  const restrictedRootTouch = css =>
+    /html\s*\{[^}]*touch-action\s*:\s*(?:none|pan-x|pan-y)(?:\s|;|!)/s.test(css)
+
+  // Negative-control fixtures make sure the guard actually rejects forbidden
+  // source. A double-escaped regex could silently pass the good source while
+  // failing to detect all future regressions.
+  assert.ok(restrictedViewport('width=device-width, user-scalable=no'))
+  assert.ok(restrictedViewport('width=device-width, maximum-scale=1.0'))
+  assert.ok(restrictedViewport('width=device-width, minimum-scale=1'))
+  assert.ok(restrictedRootTouch('html { touch-action: pan-x pan-y; }'))
+  assert.ok(restrictedRootTouch('html { touch-action: none; }'))
+
+  assert.ok(viewport.includes('width=device-width') && viewport.includes('viewport-fit=cover'),
+    'mobile viewport must retain device width and iOS safe-area support')
+  assert.ok(!restrictedViewport(viewport),
+    'mobile viewport must not prevent browser zoom or cap magnification')
+  assert.ok(!restrictedRootTouch(globalCss),
+    'global html touch-action must not suppress pinch zoom')
+  assert.ok(!entry.includes("addEventListener('gesturestart'"),
+    'do not prevent Safari gesturestart from activating user-controlled zoom')
+  assert.ok(globalCss.includes('font-size: 16px !important'),
+    'retain the iOS form-input font size safeguard against involuntary focus zoom')
+})
+
+
+test('mobile chat controls distinguish pinch zoom from keyboard occlusion', () => {
+  assertEvery(layout, [
+    "isMobileKeyboardVisible(window.innerHeight, viewport)",
+    "import { isMobileKeyboardVisible } from '@/utils/mobileViewport'",
+  ], 'visualViewport keyboard detector')
+  const helper = source('web/src/utils/mobileViewport.ts')
+  assertEvery(helper, ['viewport.scale', 'viewport.height'], 'zoom-aware keyboard metric')
+  assert.match(helper, /return\s+layoutHeight\s*-\s*scale\s*\*\s*viewport\.height\s*>\s*150/,
+    'keyboard occlusion must use zoom-normalized height loss')
+  assert.doesNotMatch(helper, /viewport\s*\.\s*offsetTop/,
+    'panning must not affect keyboard visibility')
+})
