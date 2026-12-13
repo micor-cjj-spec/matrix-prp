@@ -60,12 +60,16 @@ class Controller:
         return row[0] if row else None
 
     def verify(self):
-        prev = 'GENESIS'; states = {}; nonces = set()
+        prev = 'GENESIS'; states = {}; nonces = set(); permits = {}
         for expected, (n, raw, sig) in enumerate(self.g.execute('SELECT seq,body,sig FROM journal ORDER BY seq'), 1):
             b = json.loads(raw)
             if n != expected or b['prev'] != prev or not hmac.compare_digest(sig, mac('receipt', b)):
                 raise ValueError('JOURNAL')
             op, phase = b['op'], b['phase']
+            permit_sig = b.get('permit_sig')
+            if type(permit_sig) is not str or not permit_sig or (op in permits and permits[op] != permit_sig):
+                raise ValueError('PERMIT_BINDING')
+            permits[op] = permit_sig
             before = states.get(op)
             allowed = {None: ('ARMED',), 'ARMED': ('INTENT','ROLLBACK'), 'INTENT': ('COMMITTED','ROLLBACK'), 'ROLLBACK': ('ROLLED_BACK','INCIDENT')}
             if phase not in allowed.get(before, ()):
@@ -75,13 +79,16 @@ class Controller:
             p = json.loads(raw)
             if p['op'] != op or p['nonce'] != nonce or nonce in nonces or phase != states.pop(op, None) or not hmac.compare_digest(sig, mac('permit', p)):
                 raise ValueError('CUSTODY')
+            if not hmac.compare_digest(sig, permits.pop(op, '')):
+                raise ValueError('PERMIT_BINDING')
             nonces.add(nonce)
-        if states:
+        if states or permits:
             raise ValueError('MISSING_TX')
 
     def record(self, op, phase):
         row = self.g.execute('SELECT sig FROM journal ORDER BY seq DESC LIMIT 1').fetchone()
-        b = dict(op=op, phase=phase, observed=self.observed(), prev=row[0] if row else 'GENESIS')
+        permit_sig = self.g.execute('SELECT sig FROM tx WHERE op=?', (op,)).fetchone()[0]
+        b = dict(op=op, phase=phase, permit_sig=permit_sig, observed=self.observed(), prev=row[0] if row else 'GENESIS')
         self.g.execute('UPDATE tx SET phase=? WHERE op=?', (phase,op))
         self.g.execute('INSERT INTO journal(body,sig) VALUES(?,?)', (encode(b),mac('receipt',b)))
 
@@ -219,6 +226,20 @@ class Tests(unittest.TestCase):
     def test_journal_tamper(self):
         self.arm(); self.c.g.execute("UPDATE journal SET sig='bad'")
         with self.assertRaisesRegex(ValueError,'JOURNAL'): self.c.effect('R02',101)
+
+    def test_valid_alternate_permit_rejected(self):
+        self.arm()
+        p=dict(op='R02',nonce='alternate',target='fixture',deadline=250,policy='review-v1')
+        self.c.g.execute('UPDATE tx SET nonce=?,permit=?,sig=? WHERE op=?',(p['nonce'],encode(p),mac('permit',p),'R02'))
+        with self.assertRaisesRegex(ValueError,'PERMIT_BINDING'): self.c.verify()
+        self.assertEqual(self.c.observed(),('fixture','ORIGINAL/RUNNING',0))
+
+    def test_committed_permit_custody_rejected(self):
+        self.finish()
+        p=dict(op='R02',nonce='alternate',target='fixture',deadline=250,policy='review-v1')
+        self.c.g.execute('UPDATE tx SET nonce=?,permit=?,sig=? WHERE op=?',(p['nonce'],encode(p),mac('permit',p),'R02'))
+        with self.assertRaisesRegex(ValueError,'PERMIT_BINDING'): self.c.verify()
+        self.assertEqual(self.c.observed(),('fixture','CLOSED/RUNNING',1))
 
     def test_primary_failure_and_late_commit(self):
         self.arm(); self.c.effect('R02',101); (self.root/'primary.ok').unlink()
