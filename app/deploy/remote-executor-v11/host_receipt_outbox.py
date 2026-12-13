@@ -1,0 +1,208 @@
+"""Review-only durable host-task receipt publication state machine.
+
+Not installed or invoked by the host controller. No network, token, CLI,
+listener, root operation, or automatic retry. The trusted caller must stage
+only the signed/encrypted output of host_task_transport.accept(). A separate
+reviewed private store and publisher identity are required for live use.
+"""
+import base64
+import contextlib
+import datetime
+import hashlib
+import os
+from pathlib import Path
+import re
+import sqlite3
+import stat
+import time
+import uuid
+
+
+ISSUE_URL = "https://api.github.com/repos/micor-cjj-spec/matrix-prp/issues/506"
+COMMENT_URL = "https://api.github.com/repos/micor-cjj-spec/matrix-prp/issues/comments/"
+REPLY = re.compile(r"/prp-host-task-result-v1 ([0-9a-f-]{36}) ([A-Za-z0-9_-]{8,60000})")
+DDL = """CREATE TABLE receipts (id TEXT PRIMARY KEY, body TEXT NOT NULL,
+ digest TEXT NOT NULL, actor_id INTEGER NOT NULL, actor_login TEXT NOT NULL,
+ actor_type TEXT NOT NULL, staged INTEGER NOT NULL, attempted INTEGER,
+ state TEXT NOT NULL CHECK(state IN ('READY','SENDING','UNCERTAIN','PUBLISHED','EXPIRED')),
+ comment_id INTEGER UNIQUE)"""
+MAX_ROWS = 256
+MAX_AGE = 240
+
+
+class OutboxError(ValueError):
+    pass
+
+
+def need(ok):
+    if not ok:
+        raise OutboxError("receipt publication blocked or uncertain")
+
+
+def receipt_id(body):
+    need(type(body) is str and len(body) <= 62000)
+    m = REPLY.fullmatch(body)
+    need(m is not None)
+    try:
+        u = uuid.UUID(m[1])
+        raw = base64.b64decode(m[2] + "=" * (-len(m[2]) % 4), altchars=b"-_", validate=True)
+    except ValueError as exc:
+        raise OutboxError("invalid receipt encoding") from exc
+    need(u.version == 4 and str(u) == m[1] and raw and
+         base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=") == m[2])
+    return m[1]
+
+
+def actor_tuple(actor):
+    need(type(actor) is dict and type(actor.get("id")) is int and
+         0 < actor["id"] < 2**63 and type(actor.get("login")) is str and
+         re.fullmatch(r"[A-Za-z0-9-]{1,39}(?:\[bot\])?", actor["login"]) and
+         actor.get("type") in ("User", "Bot"))
+    return actor["id"], actor["login"], actor["type"]
+
+
+def timestamp(value):
+    need(type(value) is str and re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", value))
+    return int(datetime.datetime.fromisoformat(value[:-1] + "+00:00").timestamp())
+
+
+def schema(con):
+    rows = con.execute("SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name LIMIT 5").fetchall()
+    need(rows == [("index", "sqlite_autoindex_receipts_1", "receipts", None),
+                  ("index", "sqlite_autoindex_receipts_2", "receipts", None),
+                  ("table", "receipts", "receipts", DDL)])
+
+
+class ReceiptOutbox:
+    def __init__(self, path, clock=time.time):
+        self.path = Path(path)
+        self.clock = clock
+        self._private()
+        with self._connect(readonly=True) as con:
+            schema(con)
+
+    def _private(self, exists=True):
+        need(self.path.is_absolute() and self.path.name == "receipt-outbox.sqlite")
+        parent = self.path.parent.lstat()
+        need(stat.S_ISDIR(parent.st_mode) and parent.st_uid == os.geteuid() and
+             stat.S_IMODE(parent.st_mode) == 0o700 and self.path.parent.resolve() == self.path.parent)
+        for suffix in ("-wal", "-shm", "-journal"):
+            need(not os.path.lexists(str(self.path) + suffix))
+        if exists:
+            info = self.path.lstat()
+            need(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and
+                 info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600)
+
+    @classmethod
+    def initialize(cls, path, clock=time.time):
+        # Explicit setup only. Never silently create or migrate an existing store.
+        self = cls.__new__(cls)
+        self.path, self.clock = Path(path), clock
+        self._private(exists=False)
+        fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+        os.close(fd)
+        with self._connect(verify=False) as con:
+            con.execute(DDL)
+        fd = os.open(self.path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        return cls(path, clock)
+
+    @contextlib.contextmanager
+    def _connect(self, readonly=False, verify=True):
+        self._private()
+        uri = self.path.as_uri()
+        if not readonly and verify:
+            with self._connect(readonly=True) as reader:
+                schema(reader)
+        with contextlib.closing(sqlite3.connect(uri + ("?mode=ro" if readonly else "?mode=rw"),
+                                                uri=True, timeout=5)) as con, con:
+            con.execute("PRAGMA trusted_schema=OFF")
+            if readonly:
+                con.execute("PRAGMA query_only=ON")
+            else:
+                con.execute("PRAGMA synchronous=FULL")
+                con.execute("BEGIN IMMEDIATE")
+            if verify:
+                schema(con)
+            yield con
+
+    def stage(self, body, publisher):
+        rid = receipt_id(body)
+        actor = actor_tuple(publisher)
+        md = hashlib.sha256(body.encode("ascii")).hexdigest()
+        with self._connect() as con:
+            row = con.execute("SELECT body,digest,actor_id,actor_login,actor_type FROM receipts WHERE id=?", (rid,)).fetchone()
+            if row is not None:
+                need(row == (body, md, *actor))
+            else:
+                need(con.execute("SELECT count(*) FROM receipts").fetchone()[0] < MAX_ROWS)
+                con.execute("INSERT INTO receipts VALUES (?,?,?,?,?,?,?,NULL,'READY',NULL)",
+                            (rid, body, md, *actor, int(self.clock())))
+        return rid
+
+    def state(self, rid):
+        with self._connect(readonly=True) as con:
+            row = con.execute("SELECT state,comment_id FROM receipts WHERE id=?", (rid,)).fetchone()
+            need(row is not None)
+            return row
+
+    def claim(self, rid):
+        # The claim commits before any external publication. A crashed SENDING
+        # claim is never re-sent, even if no remote comment can be located.
+        with self._connect() as con:
+            row = con.execute("SELECT body,digest,staged,state FROM receipts WHERE id=?", (rid,)).fetchone()
+            need(row is not None and row[3] == "READY")
+            body, md, staged, _ = row
+            need(receipt_id(body) == rid and hashlib.sha256(body.encode("ascii")).hexdigest() == md)
+            now = int(self.clock())
+            if not staged <= now < staged + MAX_AGE:
+                con.execute("UPDATE receipts SET state='EXPIRED' WHERE id=?", (rid,))
+                return None
+            con.execute("UPDATE receipts SET state='SENDING',attempted=? WHERE id=?", (now, rid))
+            return body
+
+    def uncertain(self, rid):
+        with self._connect() as con:
+            con.execute("UPDATE receipts SET state='UNCERTAIN' WHERE id=? AND state='SENDING'", (rid,))
+
+    def confirm(self, rid, comment):
+        # Metadata must come from the trusted publisher's 201 response or a
+        # separate fixed-route GitHub API read; not a user-supplied JSON blob.
+        with self._connect() as con:
+            row = con.execute("SELECT body,digest,actor_id,actor_login,actor_type,attempted,state,comment_id FROM receipts WHERE id=?", (rid,)).fetchone()
+            need(row is not None and row[6] in ("SENDING", "UNCERTAIN", "PUBLISHED"))
+            body, md, aid, login, kind, attempted, state, previous = row
+            need(receipt_id(body) == rid and hashlib.sha256(body.encode("ascii")).hexdigest() == md)
+            need(type(comment) is dict and type(comment.get("id")) is int and 0 < comment["id"] < 2**63 and
+                 comment.get("url") == COMMENT_URL + str(comment["id"]) and
+                 comment.get("issue_url") == ISSUE_URL and comment.get("body") == body and
+                 actor_tuple(comment.get("user")) == (aid, login, kind))
+            created = timestamp(comment.get("created_at"))
+            need(created == timestamp(comment.get("updated_at")) and
+                 attempted - 15 <= created <= min(int(self.clock()) + 15, attempted + MAX_AGE))
+            need(previous is None or previous == comment["id"])
+            con.execute("UPDATE receipts SET state='PUBLISHED',comment_id=? WHERE id=?", (comment["id"], rid))
+        return comment["id"]
+
+    def publish_once(self, rid, post):
+        # The separately reviewed adapter owns the fixed URL and credentials.
+        # It must return authentic 201 metadata or raise. No retry is permitted.
+        body = self.claim(rid)
+        if body is None:
+            return None
+        try:
+            return self.confirm(rid, post(body))
+        except Exception:
+            self.uncertain(rid)
+            raise OutboxError("publication uncertain; reconcile, do not resend") from None
+
+    def reconcile(self, rid, comment_id, lookup):
+        # An exact independently fetched comment can settle an uncertain send.
+        # Not found, mismatched, or missing ID never authorizes another POST.
+        need(type(comment_id) is int and 0 < comment_id < 2**63)
+        comment = lookup(comment_id)
+        need(type(comment) is dict and comment.get("id") == comment_id)
+        return self.confirm(rid, comment)
