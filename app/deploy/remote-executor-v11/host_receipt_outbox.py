@@ -206,3 +206,17 @@ class ReceiptOutbox:
         comment = lookup(comment_id)
         need(type(comment) is dict and comment.get("id") == comment_id)
         return self.confirm(rid, comment)
+
+    def reconcile_unknown(self, rid, discover, lookup):
+        """Discover once from a bounded, trusted API read; never POST again."""
+        with self._connect(readonly=True) as con:
+            row = con.execute("SELECT body,digest,attempted,state FROM receipts WHERE id=?", (rid,)).fetchone()
+            need(row is not None and row[3] in ("SENDING", "UNCERTAIN"))
+            body, md, attempted, _ = row
+            need(receipt_id(body) == rid and hashlib.sha256(body.encode("ascii")).hexdigest() == md)
+            need(type(attempted) is int and attempted > 15)
+        comments = discover(attempted - 15)
+        need(type(comments) is list and len(comments) < 10 and all(type(c) is dict for c in comments))
+        matches = [c for c in comments if c.get("body") == body]
+        need(len(matches) == 1)
+        return self.reconcile(rid, matches[0].get("id"), lookup)

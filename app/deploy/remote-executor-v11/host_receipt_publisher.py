@@ -1,8 +1,10 @@
 """Review-only fixed GitHub receipt route; no listener or live entrypoint."""
+import datetime
 import http.client
 import json
 import re
 import ssl
+from urllib.parse import urlencode
 
 from host_receipt_outbox import OutboxError, receipt_id
 
@@ -10,6 +12,7 @@ HOST = "api.github.com"
 ROOT = "/repos/micor-cjj-spec/matrix-prp/issues"
 POST_PATH = ROOT + "/506/comments"
 MAX_RESPONSE = 262144
+MAX_DISCOVERY_RESPONSE = 1048576
 
 
 def _pairs(pairs):
@@ -32,7 +35,7 @@ class ReceiptPublisher:
             raise OutboxError("invalid publisher credential")
         self._token = token
 
-    def _request(self, method, path, expected, body=None):
+    def _request(self, method, path, expected, body=None, *, discovery=False):
         conn = None
         try:
             conn = http.client.HTTPSConnection(HOST, timeout=15,
@@ -47,11 +50,17 @@ class ReceiptPublisher:
             with conn.getresponse() as response:
                 if response.status != expected:
                     raise ValueError("unexpected status")
-                data = response.read(MAX_RESPONSE + 1)
-                if not data or len(data) > MAX_RESPONSE:
+                limit = MAX_DISCOVERY_RESPONSE if discovery else MAX_RESPONSE
+                if discovery and response.getheader("Link") is not None:
+                    raise ValueError("incomplete discovery page")
+                data = response.read(limit + 1)
+                if not data or len(data) > limit:
                     raise ValueError("invalid response size")
                 result = json.loads(data.decode("utf-8"), object_pairs_hook=_pairs)
-                if type(result) is not dict:
+                if discovery:
+                    if type(result) is not list or len(result) >= 10 or not all(type(c) is dict for c in result):
+                        raise ValueError("incomplete or invalid discovery page")
+                elif type(result) is not dict:
                     raise ValueError("invalid response shape")
                 return result
         except Exception:
@@ -69,3 +78,11 @@ class ReceiptPublisher:
         if type(comment_id) is not int or not 0 < comment_id < 2**63:
             raise OutboxError("invalid comment id")
         return self._request("GET", ROOT + "/comments/" + str(comment_id), 200)
+
+    def discover(self, since):
+        """Single bounded page; require exact-ID reconciliation if incomplete."""
+        if type(since) is not int or not 0 < since < 253402300799:
+            raise OutboxError("invalid discovery start")
+        stamp = datetime.datetime.fromtimestamp(since, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        query = urlencode({"since": stamp, "per_page": 10, "page": 1})
+        return self._request("GET", POST_PATH + "?" + query, 200, discovery=True)
