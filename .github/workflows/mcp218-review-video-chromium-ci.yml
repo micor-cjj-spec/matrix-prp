@@ -1,0 +1,53 @@
+name: MCP218 review-video Chromium regression (disposable only)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/deploy/mcp-oauth/ci_first_party_chromium_e2e.py'
+      - 'app/deploy/mcp-oauth/ci_review_video_pkce.py'
+      - '.github/workflows/mcp218-review-video-chromium-ci.yml'
+permissions:
+  contents: read
+jobs:
+  disposable-chromium:
+    name: Review/video-only Vue/Chromium consent and revocation (disposable)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      MCP_E2E_FIRST_PARTY: "true"
+      MCP_E2E_CHROMIUM: "true"
+      MCP_E2E_CRUD: "false"
+      MCP_E2E_EXACT_CHATGPT: "true"
+      MCP_E2E_REVIEW_VIDEO: "true"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          cache-dependency-path: app/backend/pom.xml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: app/web/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install disposable headless Chromium browser driver
+        run: |
+          python3 -m pip install --no-cache-dir playwright==1.55.0
+          python3 -m playwright install --with-deps chromium
+      - name: Reject OAuth code and state leakage into login redirect
+        run: node --test app/web/scripts/mcp-redirect-guard.test.mjs
+      - name: Syntax guard browser and CI shell code
+        run: |
+          bash -n app/deploy/mcp-oauth/test_full_e2e_ci.sh
+          python3 -m py_compile app/deploy/mcp-oauth/ci_first_party_chromium_e2e.py app/deploy/mcp-oauth/ci_pkce_browser.py app/deploy/mcp-oauth/ci_review_video_pkce.py
+          python3 -m unittest discover -s app/deploy/mcp-oauth -p test_ci_browser_route_review.py -v
+          python3 -m unittest discover -s app/deploy/mcp-staging -p test_first_party_static_files_review.py -v
+      - name: Run Chromium against real local Vue, Keycloak, PRP backend and MySQL
+        run: bash app/deploy/mcp-oauth/test_full_e2e_ci.sh
