@@ -41,7 +41,8 @@
         "mcp-integrated-first-party-nginx",
         "mcp-integrated-owner-mysql",
         "mcp-integrated-flyway-review-contract",
-        "mcp-production-health-auth"
+        "mcp-production-health-auth",
+        "frontend-interaction-regressions"
       ]
     },
     "L3": {
