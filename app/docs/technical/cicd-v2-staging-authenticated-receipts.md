@@ -67,3 +67,22 @@ database, server, or deployment is changed.
 The deployment-gate-tests job runs the synthetic test suite. All tests use only
 ephemeral keys and synthetic receipts. Full CI remains mandatory; no gate is
 removed, skipped, selectively retried, or weakened.
+
+## Offline replay and signed signer inventory rehearsal
+
+The source-only follow-up adds an explicit disposable SQLite nonce ledger,
+the existing signed receipt review adapter and a signed synthetic signer
+inventory with caller-pinned root fingerprint, manifest digest and generation.
+All six receipt nonces are reserved in one transaction only after the existing
+candidate, runtime, database, module and signature checks pass. The test
+inventory includes process/thread contention, transaction rollback, replay,
+invalid signatures, manifest pinning, expiry, role separation and revocation.
+
+These are additive rehearsal contracts. A successful reservation is NOT a
+release approval or a live gate. The original public trust store remains
+empty. The ledger is deliberately restricted to private temporary directories,
+and caller-supplied time and pins do not prove trusted clock, root provenance,
+persistent revocation state or rollback-resistant operational custody.
+The production controller and publication hold are unchanged. Actual
+server-owned storage, independent key custody, evidence byte verification
+and authorized deployment enforcement remain distinct prerequisites.

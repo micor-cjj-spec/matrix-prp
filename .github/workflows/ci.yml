@@ -205,6 +205,10 @@ jobs:
         run: python3 -m unittest discover -s app/scripts -p test_staging_ci_oci_review_intake.py -v
       - name: Validate offline P3.7.2 signed runtime, database and module UAT receipts
         run: python3 -m unittest discover -s app/scripts -p test_staging_authenticated_receipts.py -v
+      - name: Validate offline signed receipt replay and pinned signer manifest rehearsal
+        run: |
+          cd app/scripts
+          python3 -m unittest -v test_staging_receipt_replay_rehearsal test_staging_receipt_replay_adapter test_staging_signer_manifest_rehearsal
       - name: Validate OCI descriptor byte correlation (offline only)
         run: python3 -m unittest discover -s app/scripts -p test_staging_oci_evidence.py -v
       - name: Validate OCI layout capture without registry or Docker access (synthetic only)
