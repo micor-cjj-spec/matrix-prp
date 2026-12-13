@@ -163,6 +163,80 @@ class TransportTests(unittest.TestCase):
             t.open_response(response, other, self.keys["reply"][1],
                             self.keys["signer"][0], self.now)
 
+
+    def acquire_fixture(self, req):
+        # Two distinct lookups: acquisition is never authoritative admission.
+        from unittest.mock import Mock, patch
+        import host_event_source as source
+
+        event = self.event(req)
+        issue, comment = self.records(event)
+        lookup = Mock(return_value=(issue, comment))
+        with patch.object(source.os, "getuid", return_value=1000), \
+             patch.object(source.os, "geteuid", return_value=1000):
+            raw = source.acquire_exact(comment["id"], self.clock, lookup)
+        lookup.assert_called_once_with(t.ISSUE, comment["id"])
+        return raw, issue, comment
+
+    def admit_fixture(self, raw, issue, comment, lease=(True, True)):
+        # Isolated fixture identities and private temporary SQLite only.
+        # No live lease, listener, network, privileged process or publisher.
+        from unittest.mock import Mock, patch
+        import host_ingress as ingress
+
+        lookup = Mock(return_value=(issue, comment))
+        keys = (*self.keys["recipient"], *self.keys["signer"],
+                self.keys["approver"][0])
+        with patch.object(ingress, "admission_enabled", side_effect=lease), \
+             patch.object(ingress, "identities", return_value=keys), \
+             patch.object(ingress, "request_store", return_value=self.store), \
+             patch.object(ingress, "fetch_owner_approval", lookup):
+            receipt = ingress.process_event(raw, self.clock)
+        lookup.assert_called_once_with(t.ISSUE, comment["id"])
+        return receipt
+
+    def test_composed_readonly_acquisition_admission_and_receipt(self):
+        # Real CMS, exact acquisition, independent verification, private
+        # fixture store and existing fixed host.info operation only.
+        for _ in range(2):
+            req = self.request()
+            raw, issue, comment = self.acquire_fixture(req)
+            receipt = self.admit_fixture(raw, issue, comment)
+            accepted = t.open_response(receipt, req, self.keys["reply"][1],
+                                       self.keys["signer"][0], self.now)
+            self.assertEqual(accepted["state"], "QUEUED")
+            host_ops.run_host_job(self.store.grants, req["jobId"], self.clock)
+            query = self.request("result", req)
+            raw, issue, comment = self.acquire_fixture(query)
+            receipt = self.admit_fixture(raw, issue, comment)
+            result = t.open_response(receipt, query, self.keys["reply"][1],
+                                     self.keys["signer"][0], self.now)
+            self.assertEqual(result["state"], "SUCCEEDED")
+            self.assertEqual(result["result"]["exitCode"], 0)
+
+    def test_composed_acquisition_does_not_override_changed_owner(self):
+        req = self.request()
+        raw, issue, comment = self.acquire_fixture(req)
+        changed = copy.deepcopy(comment)
+        changed["user"] = {"id": 42, "login": "other", "type": "User"}
+        with self.assertRaises(InvalidJob):
+            self.admit_fixture(raw, issue, changed)
+        # Original verified fixture remains admissible after denial.
+        receipt = self.admit_fixture(raw, issue, comment)
+        self.assertEqual(t.open_response(receipt, req, self.keys["reply"][1],
+                         self.keys["signer"][0], self.now)["state"], "QUEUED")
+
+    def test_composed_late_lease_denial_and_replay(self):
+        req = self.request()
+        raw, issue, comment = self.acquire_fixture(req)
+        with self.assertRaises(InvalidJob):
+            self.admit_fixture(raw, issue, comment, lease=(True, False))
+        receipt = self.admit_fixture(raw, issue, comment)
+        self.assertEqual(t.open_response(receipt, req, self.keys["reply"][1],
+                         self.keys["signer"][0], self.now)["state"], "QUEUED")
+        with self.assertRaises(InvalidJob):
+            self.admit_fixture(raw, issue, comment)
+
     def test_query_wrong_binding_and_tampered_manifest(self):
         req = self.request()
         self.reply(req)
