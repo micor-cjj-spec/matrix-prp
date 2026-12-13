@@ -32,7 +32,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
-@SpringBootTest
+// The consent path resolves the configured credential before starting the mocked stream.
+@SpringBootTest(properties = "matrix-prp.ai.deepseek.api-key=synthetic-context-test-only")
 @AutoConfigureMockMvc(print = org.springframework.boot.test.autoconfigure.web.servlet.MockMvcPrint.NONE)
 @ActiveProfiles("test")
 class AiBusinessContextTests {
