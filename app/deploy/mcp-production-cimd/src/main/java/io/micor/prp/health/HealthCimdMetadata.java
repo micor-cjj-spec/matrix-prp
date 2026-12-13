@@ -36,7 +36,11 @@ public class HealthCimdMetadata extends ClientIdMetadataDocumentExecutor {
  }
  static OIDCClientRepresentation normalize(byte[] metadata,byte[] jwks)throws Exception{
    // Fetch and validate known choices BEFORE the native strict DTO conversion.
-   JsonNode root=JsonSerialization.mapper.reader().with(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION).readTree(metadata);
+   require(metadata.length>0&&metadata.length<=65536,"METADATA_SIZE");
+   JsonNode root=JsonSerialization.mapper.reader()
+       .with(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+       .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+       .readTree(metadata);
    require(root.isObject(),"METADATA_OBJECT");
    ObjectNode n=(ObjectNode)root;
    require(ID.equals(n.path("client_id").asText()),"METADATA_ID");

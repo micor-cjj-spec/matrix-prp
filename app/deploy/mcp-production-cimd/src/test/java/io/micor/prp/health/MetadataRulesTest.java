@@ -28,6 +28,14 @@ public class MetadataRulesTest {
   if(!"private_key_jwt".equals(explicit.getTokenEndpointAuthMethod()))throw new AssertionError("explicit method");
   count++;System.out.println("PASS NORMALIZER explicit matching method");
   n=m.deepCopy();n.put("unknown_security_field",true);negative("native unknown field strict",n,keys);
+  for(String suffix:List.of(" {}"," true"," trailing")){
+   boolean rejected=false;try{HealthCimdMetadata.normalize((m.toString()+suffix).getBytes(StandardCharsets.UTF_8),bytes(keys));}catch(Exception expected){rejected=true;}
+   if(!rejected)throw new AssertionError("trailing metadata");count++;System.out.println("PASS NORMALIZER trailing metadata");
+  }
+  boolean oversized=false;try{HealthCimdMetadata.normalize((m.toString()+" ".repeat(65536)).getBytes(StandardCharsets.UTF_8),bytes(keys));}catch(Exception expected){oversized=true;}
+  if(!oversized)throw new AssertionError("oversized metadata");count++;System.out.println("PASS NORMALIZER oversized metadata");
+  if(!"private_key_jwt".equals(HealthCimdMetadata.normalize((m.toString()+" \n\t").getBytes(StandardCharsets.UTF_8),bytes(keys)).getTokenEndpointAuthMethod()))throw new AssertionError("whitespace");
+  count++;System.out.println("PASS NORMALIZER trailing whitespace");
   n=m.deepCopy();n.put("token_endpoint_auth_method","none");negative("none refused",n,keys);
   n=m.deepCopy();n.putNull("token_endpoint_auth_method");negative("null singular method refused",n,keys);
   n=m.deepCopy();n.put("token_endpoint_auth_method","client_secret_post");negative("secret refused",n,keys);
