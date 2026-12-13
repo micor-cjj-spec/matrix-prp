@@ -1,0 +1,3 @@
+# Historical PR #150 — review-only port
+
+Base daf44bed072a7746bb9d00507a3622b14102a74e, original 0d8974c9b15084e388ce7d7688e519e1022265e7. Restore exact transport/delegate and standalone unit test; transplant two security regressions and signed disposable PKCE probe into existing main tests, rather than replacing them. Existing CI workflow is unmodified; historical dedicated workflow remains on original branch. Historical acceptance is not current acceptance. This branch requires compilation/full CI and review of current SDK compatibility and authentication boundaries before any merge; no activation, release or staging operation authorized.
