@@ -15,9 +15,13 @@ import uuid
 HERE = Path(__file__).resolve().parent
 OBS = HERE.parent
 ROOT = HERE.parents[2]
-PROM = "quay.io/prometheus/prometheus@sha256:aafa9d694e6a883c02db516d9f6e5b84e14195f49a2a6456a4cca815edda72b9"
-BLACKBOX = "quay.io/prometheus/blackbox-exporter@sha256:ea1c7aa3ef3f307cd03e85f34abb604478ccb90b567fc690da0cd9776da76b13"
+PROM = "prom/prometheus-linux-amd64@sha256:295d34eaac6077215ba64a18e08775dfe634edbce2415dae00e907d561150d80"
+BLACKBOX = "prom/blackbox-exporter-linux-amd64@sha256:6b07c4760f020098847e3b300b059dfbef8281bdbe10863f548aa9dbac8fa2f0"
 PYTHON = "python@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89"
+REVIEWED_CONFIGS = {
+    PROM: "sha256:6b80d1bfeb2301fb093d7ee42e312d017322b7b784b0c563a8e3850cd1227cba",
+    BLACKBOX: "sha256:202d95990ea152bd5910ad1637338b15ccf0f8ca9ac3880a1d9e9968e96cceb7",
+}
 KINDS = ("app","cgroup","mysql","nginx","keycloak","ci")
 JOBS = {"http_health", *("p2-"+k for k in KINDS)}
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -103,12 +107,48 @@ def verify_sources():
         check(changed(consolidated_base, p5) == extra_sources[p5] and
               changed(consolidated_base, p6) == extra_sources[p6],
               "exact-original-p5-p6-paths")
-        check(changed(consolidated, "HEAD") == adaptations | extra_paths,
-              "exact-consolidated-adaptation-and-extension-scope")
-        check(changed(consolidated_base, "HEAD") == baseline_paths | extra_paths,
-              "exact-135-path-final-scope")
+        # Explicit, immutable snapshot of the seventeen convergence additions.
+        # Keep historical P2 and P5/P6 checks intact; do not accept wildcard paths.
+        convergence = "05201a03f30e3b165ed8b93b195196be560208c3"
+        convergence_paths = {
+            ".github/workflows/prp-observability-alertmanager-patch.yml",
+            ".github/workflows/prp-observability-alloy-patch.yml",
+            ".github/workflows/prp-observability-p5-durability.yml",
+            ".github/workflows/prp-observability-p5-retention.yml",
+            ".github/workflows/prp-observability-p6-browser.yml",
+            ".github/workflows/prp-observability-patched-alloy-durability.yml",
+            ".github/workflows/prp-observability-remaining-image-review.yml",
+            ".github/workflows/prp-observability-residual-exposure.yml",
+            ".github/workflows/prp-observability-slim-plugin-repair.yml",
+            ".github/workflows/prp-observability-tested-combination.yml",
+            ".github/workflows/prp-observability-upstream-compatibility.yml",
+            ".github/workflows/prp-observability-upstream-p4.yml",
+            ".github/workflows/prp-observability-upstream-security.yml",
+            "app/observability/integration/ci-acceptance-evidence.json",
+            "app/scripts/observability-upstream-compatibility.py",
+            "app/scripts/observability-upstream-p4.sh",
+            "app/scripts/observability-upstream-security.py",
+        }
         def entry(ref, path):
             return cmd("git", "ls-tree", ref, "--", path)
+        canonical = "fb144920b0befbabcf86fbc8a38dc690a469f203"
+        check(len(convergence_paths) == 17 and not convergence_paths & (baseline_paths | extra_paths),
+              "exact-convergence-additions")
+        check(cmd("git", "merge-base", "--is-ancestor", convergence, "HEAD",
+                  check=False).returncode == 0, "retained-convergence-snapshot")
+        check(changed(canonical, convergence) == convergence_paths,
+              "exact-historical-convergence-scope")
+        check(changed(consolidated, "HEAD") == adaptations | extra_paths | convergence_paths,
+              "exact-consolidated-adaptation-and-extension-scope")
+        check(changed(consolidated_base, "HEAD") == baseline_paths | extra_paths | convergence_paths,
+              "exact-152-path-final-scope")
+        for path in convergence_paths - {"app/observability/integration/ci-acceptance-evidence.json"}:
+            check(entry("HEAD", path) == entry(convergence, path),
+                  "preserved-convergence-" + path)
+        evidence = json.loads((HERE / "ci-acceptance-evidence.json").read_text())
+        check(evidence["scope"] == "CI_ONLY_NOT_DEPLOYMENT_AUTHORIZATION" and
+              evidence["deployment_authorized"] is False and evidence["production_lock"] == "UNCHANGED",
+              "convergence-evidence-no-deployment-authority")
         for path in baseline_paths - {"app/observability/integration/ci_integration.py"}:
             check(entry("HEAD", path) == entry(previous, path),
                   "preserved-canonical-" + path)
@@ -148,6 +188,8 @@ def main():
             data=json.loads(cmd("docker","image","inspect",image))[0]
             check(data["Os"]=="linux" and data["Architecture"]=="amd64" and image in data["RepoDigests"],
                   "immutable-image-"+image.split("@")[0].split("/")[-1])
+            if image in REVIEWED_CONFIGS:
+                check(data["Id"] == REVIEWED_CONFIGS[image], "reviewed-config-"+image.split("@")[0].split("/")[-1])
         for net in nets.values():
             cmd("docker","network","create","--internal",net)
             net_created.append(net)

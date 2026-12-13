@@ -2,7 +2,7 @@
   "schema": "prp.observability.acceptance-evidence.v1",
   "scope": "CI_ONLY_NOT_DEPLOYMENT_AUTHORIZATION",
   "canonical_source": "fb144920b0befbabcf86fbc8a38dc690a469f203",
-  "as_of": "2026-12-13T05:05:49Z",
+  "as_of": "2026-12-13T05:13:20Z",
   "status": "BLOCKED",
   "evidence": {
     "grafana": {
@@ -93,16 +93,26 @@
       ]
     },
     "alloy_durability": {
-      "status": "PENDING_EXECUTION",
+      "status": "PASS_EXACT_RETAINED_BYTES",
       "workflow": ".github/workflows/prp-observability-patched-alloy-durability.yml",
       "workflow_blob": "b5d249b119957fd6127df18c5ee4f50650e2cc46",
       "prepared_commit": "63f915aed1647fc52b2512520f5c570aa875c5df",
       "scope": "Exact retained image, original P5 projection, persistent named volume recreate, no lost or duplicate rows; not actual host acceptance",
-      "artifact": 16657224699
+      "artifact": 16657224699,
+      "run": 49069968110,
+      "job": 150941001755,
+      "head": "05201a03f30e3b165ed8b93b195196be560208c3"
+    },
+    "convergence_p2": {
+      "status": "PENDING_SCOPE_ADAPTATION",
+      "failed_run": 49069968011,
+      "failed_job": 150941001442,
+      "reason": "historical exact 135-path scope excluded seventeen convergence-only additions; all 36 source blobs passed",
+      "canonical_source_blob": "cb4c1033e928c0dbd16ea9e0959e6bac4b3467a1"
     }
   },
   "remaining": [
-    "Exact accepted patched Alloy persistent named-volume recreation; independent ZIP/tar/config/receipt replay",
+    "Resolve exact P2 source-scope extension and validate reviewed Prometheus/Blackbox configs on integrated candidate",
     "Review/preserve accepted image bytes before artifact expiry; no registry manifest for derived images yet",
     "Integrate final reviewed configuration and source into formal candidate; exact-head full regression",
     "Independent P4 review and live issuer/client/subject/audience/Tunnel; Owner fixed-query gateway mandatory, native offset strict boundary not established",
