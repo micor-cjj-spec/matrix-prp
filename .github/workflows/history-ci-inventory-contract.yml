@@ -1,0 +1,22 @@
+name: Historical CI inventory contract (review only)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'app/config/ci-tier-inventory.json'
+      - 'app/scripts/ci-workflow-contract.test.mjs'
+      - '.github/workflows/history-ci-inventory-contract.yml'
+permissions:
+  contents: read
+jobs:
+  inventory-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test app/scripts/ci-workflow-contract.test.mjs

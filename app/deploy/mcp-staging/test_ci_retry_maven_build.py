@@ -94,6 +94,48 @@ class RetryTests(unittest.TestCase):
         self.assertNotIn("PRIVATE_TEST_SENTINEL",p.stdout+p.stderr)
         self.assertIn("UNKNOWN",p.stderr)
 
+    def test_model_configuration_failure_overrides_network(self):
+        for evidence in ("Malformed POM", "Non-parseable POM", "Unknown lifecycle phase",
+                         "No plugin found for prefix", "Invalid packaging for parent POM"):
+            with self.subTest(evidence=evidence):
+                p,n = self.execute([NETWORK+"\n"+evidence+" PRIVATE_TEST_SENTINEL","PASS"])
+                self.assertEqual((p.returncode,n),(17,1))
+                self.assertIn("MAVEN_MODEL_OR_CONFIGURATION",p.stderr)
+                self.assertNotIn("RETRY_CATEGORY",p.stderr)
+                self.assertNotIn("PRIVATE_TEST_SENTINEL",p.stdout+p.stderr)
+
+    def test_plugin_failure_classification_does_not_expand_retry(self):
+        p,n = self.execute(["Failed to execute goal PRIVATE_TEST_SENTINEL","PASS"])
+        self.assertEqual((p.returncode,n),(17,1))
+        self.assertIn("MAVEN_PLUGIN_EXECUTION",p.stderr)
+        self.assertNotIn("RETRY_CATEGORY",p.stderr)
+        self.assertNotIn("PRIVATE_TEST_SENTINEL",p.stdout+p.stderr)
+        p,n = self.execute(["Failed to execute goal: "+NETWORK,"PASS"])
+        self.assertEqual((p.returncode,n),(0,2))
+        self.assertIn("RATE_LIMIT",p.stderr)
+
+    def test_launch_signal_or_empty_output_is_not_retried(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = dict(os.environ, GITHUB_ACTIONS="true", RUNNER_OS="Linux",
+                       RUNNER_TEMP=str(root), GITHUB_RUN_ID="123")
+            for code, category in ((126,"PROCESS_EXIT_OR_SIGNAL"), (127,"PROCESS_EXIT_OR_SIGNAL"),
+                                   (137,"PROCESS_EXIT_OR_SIGNAL"), (143,"PROCESS_EXIT_OR_SIGNAL"),
+                                   (17,"EMPTY_BUILD_LOG")):
+                with self.subTest(code=code):
+                    p = subprocess.run(["bash",str(HELPER),"E2E","bash","-c",f"exit {code}"],
+                                       env=env,capture_output=True,text=True,timeout=5)
+                    self.assertEqual(p.returncode,code)
+                    self.assertIn(category,p.stderr)
+                    self.assertNotIn("RETRY_CATEGORY",p.stderr)
+                    self.assertEqual(list(root.glob("prp-maven-build.*")),[])
+            p = subprocess.run(["bash",str(HELPER),"E2E","bash","-c",
+                                "printf '%s\\n' 'Could not transfer artifact; status code: 429'; exit 137"],
+                               env=env,capture_output=True,text=True,timeout=5)
+            self.assertEqual(p.returncode,137)
+            self.assertIn("PROCESS_EXIT_OR_SIGNAL",p.stderr)
+            self.assertNotIn("RETRY_CATEGORY",p.stderr)
+
     def test_runner_required(self):
         p,n = self.execute(["PASS"],runner=False)
         self.assertEqual((p.returncode,n),(2,0))
