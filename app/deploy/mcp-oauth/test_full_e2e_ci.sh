@@ -38,9 +38,13 @@ trap cleanup EXIT
 # Disposable runner hosts file only; no external DNS changes.
 echo '127.0.0.1 auth-e2e.localhost prp-e2e.localhost' | sudo tee -a /etc/hosts >/dev/null
 
+# OpenSSL/Python strict X.509 validation requires the disposable CA to
+# explicitly permit certificate signing. Never weaken client TLS verification.
 openssl req -x509 -new -newkey rsa:2048 -nodes -days 1 \
   -keyout "$tmp/certs/ca.key" -out "$tmp/certs/ca.pem" \
-  -subj '/CN=PRP-E2E-Disposable-CA' >/dev/null 2>&1
+  -subj '/CN=PRP-E2E-Disposable-CA' \
+  -addext 'basicConstraints=critical,CA:TRUE' \
+  -addext 'keyUsage=critical,keyCertSign,cRLSign' >/dev/null 2>&1
 openssl req -new -newkey rsa:2048 -nodes -keyout "$tmp/certs/leaf.key" \
   -out "$tmp/certs/leaf.csr" -subj '/CN=auth-e2e.localhost' >/dev/null 2>&1
 printf '%s\n' 'subjectAltName=DNS:auth-e2e.localhost,DNS:prp-e2e.localhost' \
@@ -48,6 +52,10 @@ printf '%s\n' 'subjectAltName=DNS:auth-e2e.localhost,DNS:prp-e2e.localhost' \
 openssl x509 -req -in "$tmp/certs/leaf.csr" \
   -CA "$tmp/certs/ca.pem" -CAkey "$tmp/certs/ca.key" -CAcreateserial \
   -out "$tmp/certs/leaf.pem" -days 1 -extfile "$tmp/certs/leaf.ext" >/dev/null 2>&1
+# Regressions in CA keyUsage must fail before starting disposable services.
+# Strict path validation matches the Python/OpenSSL verification requirements.
+openssl verify -x509_strict -purpose sslserver \
+  -CAfile "$tmp/certs/ca.pem" "$tmp/certs/leaf.pem" >/dev/null
 
 cat > "$tmp/nginx/default.conf" <<'NGINX'
 server {
@@ -323,25 +331,8 @@ echo "E2E TLS: disposable Java certificate trust configured."
 (
   cd app/backend
   chmod +x mvnw
-  if ! ./mvnw -B -ntp -DskipTests package > "$tmp/java-build.log" 2>&1; then
-    # Never upload or print the raw build log: the E2E runner also owns
-    # disposable OAuth credentials. Emit only bounded, fixed classifications.
-    echo "FAIL E2E JAVA BUILD: Maven package command failed (CI-only)." >&2
-    if grep -Eqi 'No space left on device|Disk quota exceeded' "$tmp/java-build.log"; then
-      echo "E2E JAVA BUILD CATEGORY: runner storage exhausted." >&2
-    elif grep -Eqi 'Could not resolve dependencies|Could not transfer artifact|Could not find artifact|PluginResolutionException|Unknown host|Temporary failure in name resolution' "$tmp/java-build.log"; then
-      echo "E2E JAVA BUILD CATEGORY: dependency/network resolution." >&2
-    elif grep -Eqi 'COMPILATION ERROR|Compilation failure|cannot find symbol|invalid target release|testCompile' "$tmp/java-build.log"; then
-      echo "E2E JAVA BUILD CATEGORY: Java compiler or test-compile failure." >&2
-    elif grep -Eqi 'Permission denied|No such file or directory|command not found|Could not find or load main class' "$tmp/java-build.log"; then
-      echo "E2E JAVA BUILD CATEGORY: Maven wrapper or runner execution." >&2
-    elif grep -Eqi 'OutOfMemoryError|Cannot allocate memory|unable to create native thread' "$tmp/java-build.log"; then
-      echo "E2E JAVA BUILD CATEGORY: runner memory/resource exhaustion." >&2
-    else
-      echo "E2E JAVA BUILD CATEGORY: unclassified; raw log intentionally withheld." >&2
-    fi
-    exit 1
-  fi
+  # #313: retry only classified transport/bootstrap failures on the disposable runner.
+  bash ../deploy/mcp-staging/ci_retry_maven_build.sh E2E ./mvnw -B -ntp -DskipTests package
 )
 echo "E2E PRP: Java 21 JAR built from review branch."
 # Verify the ZIP central directory of the exact freshly built Spring Boot JAR.
@@ -417,13 +408,22 @@ java -Djavax.net.ssl.trustStore="$tmp/java-truststore.p12" \
 backend_pid="$!"
 
 # Only generic PASS/failure step names are printed by the browser driver.
+# If isolated readiness fails, emit only bounded non-secret diagnostics:
+# Keycloak container state and HTTP status of synthetic public OIDC discovery.
+# Never print Docker logs, realm payloads, tokens, credentials or response bodies.
 if [[ "$MCP_E2E_REVIEW_VIDEO" == "true" ]]; then
   python3 app/deploy/mcp-oauth/ci_review_video_pkce.py
   echo "PASS: signed Keycloak review/video scopes and bounded owner-only MCP reads."
-else
-  python3 app/deploy/mcp-oauth/ci_pkce_browser.py
-  echo "PASS: real Keycloak browser PKCE, owner grant, identity link and MCP protocol."
+elif ! python3 app/deploy/mcp-oauth/ci_pkce_browser.py; then
+  kc_state="$(docker inspect --format 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' prp-ci-real-keycloak 2>/dev/null || true)"
+  [[ -n "$kc_state" ]] || kc_state="unavailable"
+  echo "E2E_DIAG_KEYCLOAK_CONTAINER=$kc_state" >&2
+  kc_https_status="$(curl --noproxy '*' --silent --output /dev/null --write-out '%{http_code}' --connect-timeout 3 --max-time 8 --cacert "$MCP_E2E_CA_CERT" 'https://auth-e2e.localhost/realms/prp-mcp/.well-known/openid-configuration' 2>/dev/null || true)"
+  [[ "$kc_https_status" =~ ^[0-9]{3}$ ]] || kc_https_status="000"
+  echo "E2E_DIAG_KEYCLOAK_HTTPS_STATUS=$kc_https_status" >&2
+  exit 1
 fi
+echo "PASS: real Keycloak browser PKCE, owner grant, identity link and MCP protocol."
 
 # Exercise an independent first-party public S256 pairing client on the
 # same disposable HTTPS Keycloak+PRP stack. It removes only the throwaway

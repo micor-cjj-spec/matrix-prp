@@ -5,6 +5,62 @@ public Nginx change, `main` merge or production PRP MCP activation.**
 No GitHub Actions artifact, host script, synthetic OAuth client or admin
 REST response may replace an explicitly approved live change transaction.
 
+## Owner-governed source integration — scoped policy amendment
+
+**Effective only after explicit Owner adoption of this exact amendment and
+its normal protected-branch integration into main. Until then the original
+NO-GO above remains authoritative.** This section distinguishes source
+integration from installation and live acceptance; it does not authorize an
+installation, create an approval receipt, or declare B2 passed.
+
+Matrix PRP is a single-Owner project. For the S (source integration) class
+defined in [the MCP solo governance review](UNIFIED-STAGING-SOLO-GOVERNANCE-REVIEW.md),
+the authenticated Owner is the sole human decision-maker. A second
+independent human approval is not a prerequisite for S-class changes after
+this amendment becomes effective. Automated evidence is not represented as
+independent human approval. The Owner explicitly accepts the residual
+self-review risk. This is not a change to the GitHub ruleset.
+
+S-class scope is limited to source, documentation and CI-only tests whose
+integration does not activate new MCP capabilities or change active
+authorization, resource routing, production deployment, secret handling,
+shared database state or runtime execution authority. A source change that
+alters an already enabled security boundary is not automatically S-class
+merely because it is merged through GitHub. Verify behavior with the
+existing flags and configurations as well as the default-off case.
+
+Before any S-class merge:
+- Bind the authenticated Owner's explicit approval to the exact PR, head,
+  target branch, operation class and reviewed change scope; reread the
+  current approval and PR. General project approval is not a merge request.
+- Verify the complete changed-path set and actual behavior, current main,
+  exact-head required CI, review findings and applicable branch protection.
+  Require all applicable checks, no unresolved objections, no forced push,
+  and no bypass. If the base or candidate changes, revalidate before merging.
+- Preserve publication-hold.json and existing disabled-by-default
+  capabilities. Verify post-merge CI; source acceptance is not production
+  or live OAuth acceptance.
+- Record actual merge SHA and evidence. Track every outstanding live
+  obligation separately; do not close the parent requirement prematurely.
+
+For the policy adoption itself, use a separately explicit Owner decision
+on the exact amendment and the normal protected repository review/merge
+path; the draft does not self-authorize. No active gate verifier,
+installation workflow, credentials or release controller is changed by this
+amendment.
+
+**T (test runtime), P (production), and D (data-subject consent) are not
+authorized by S-class approval.** All original live B2 controls, including
+the existing independently witnessed installation/recovery evidence, remain
+in force until a separately adopted and tested replacement applies to that
+exact target. The proposed #552 nonproduction controller is not active.
+No fabricated legacy receipts, no live Keycloak/Nginx/DB changes, no
+production publication, no relaxation of owner isolation or user consent.
+For original guard-installation PRs #95/#113 and any actual guard activation,
+the original NO-GO and release requirements below remain in force. In
+particular, this amendment is not an approval for #533 or #546 to merge,
+and does not make any previously missing live evidence unnecessary.
+
 ## Technical work already demonstrated
 
 The operator-reported, SHA-pinned script at commit

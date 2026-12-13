@@ -34,11 +34,14 @@ public class McpOAuthMetadataController {
         @Value("${matrix-prp.mcp.oauth.resource:}") String resource,
         @Value("${matrix-prp.mcp.oauth.issuer:}") String issuer,
         @Value("${matrix-prp.mcp.oauth.advertised-scopes:prp.tasks.read}") String advertisedScopes,
-        @Value("${matrix-prp.mcp.write-enabled:false}") boolean writeEnabled) {
+        @Value("${matrix-prp.mcp.write-enabled:false}") boolean writeEnabled,
+        @Value("${matrix-prp.mcp.review-video-read-tools-enabled:false}") boolean reviewVideoReadToolsEnabled) {
         this.resource = McpOAuthResourceServerConfig.strictHttps(resource, "MCP OAuth resource");
         this.issuer = McpOAuthResourceServerConfig.strictHttps(issuer, "MCP OAuth issuer");
         this.metadata = metadataUrl(this.resource);
-        this.advertisedScopes = parseAdvertisedScopes(advertisedScopes, writeEnabled);
+        this.advertisedScopes = parseAdvertisedScopes(advertisedScopes, writeEnabled).stream()
+            .filter(scope -> reviewVideoReadToolsEnabled || (!scope.equals("prp.reviews.read") && !scope.equals("prp.video.read")))
+            .toList();
     }
 
     static List<String> parseAdvertisedScopes(String configured, boolean writeEnabled) {
