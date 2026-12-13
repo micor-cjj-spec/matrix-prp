@@ -6,8 +6,9 @@ import { spawnSync } from 'node:child_process'
 import test from 'node:test'
 
 const workflow = readFileSync(new URL('./main-pr-source-gate.workflow.yml.example', import.meta.url), 'utf8')
-const block = workflow.match(/^        run: \|\n((?:^ {10}.*\n?)*)/m)
+const block = workflow.match(/^        run: \|\n((?:^(?: {10}[^\n]*|[ \t]*)\n)*)/m)
 assert.ok(block, 'review template must contain one literal shell step')
+assert.match(block[1], /^ {10}PY$/m, 'complete Python heredoc must be extracted')
 const script = block[1].split('\n').map(line => line.startsWith('          ') ? line.slice(10) : line).join('\n')
 const repo = 'micor-cjj-spec/matrix-prp'
 const owner = { id: 1261866723, full_name: repo }
