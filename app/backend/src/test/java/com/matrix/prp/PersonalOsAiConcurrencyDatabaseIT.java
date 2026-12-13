@@ -1,6 +1,7 @@
 package com.matrix.prp;
 
-import static com.matrix.prp.ontology.PersonalOntology.NodeType.LITERAL;
+import static com.matrix.prp.ontology.PersonalOntology.NodeType.*;
+import static com.matrix.prp.ontology.PersonalOntology.Relation.*;
 import static com.matrix.prp.ontology.PersonalOntology.NodeType.PERSON;
 import static com.matrix.prp.ontology.PersonalOntology.Relation.DECLARES_SKILL;
 import static com.matrix.prp.ontology.PersonalOntology.Relation.HAS_BACKGROUND;
@@ -443,6 +444,102 @@ class PersonalOsAiConcurrencyDatabaseIT {
             SecurityContextHolder.clearContext();
             jdbc.update("DELETE FROM prp_personal_assertions WHERE user_id=?",id);
             jdbc.update("DELETE FROM prp_users WHERE id=?",id);
+        }
+    }
+
+    private GoalService.Goal syntheticGoal() {
+        return goals.create(new GoalService.Create("Synthetic race goal",null,"career",
+            "medium",null,null,key("goal_race_")));
+    }
+    private PersonalMemoryService.Proposed pursuit(long owner,long goal) {
+        return new PersonalMemoryService.Proposed(PERSON,Long.toString(owner),PURSUES,
+            GOAL,Long.toString(goal),null,USER_INPUT,null,null,null,NORMAL,key("pursuit_"));
+    }
+    private void disposableGoalRace() {
+        String database=jdbc.execute((ConnectionCallback<String>) c->c.getMetaData().getURL());
+        if (!"true".equals(System.getenv("GITHUB_ACTIONS")) || !"Linux".equals(System.getenv("RUNNER_OS"))
+            || database==null || !database.matches("jdbc:mysql://(localhost|127\\.0\\.0\\.1):3306/matrix_prp(\\?.*)?"))
+            throw new SecurityException("DISPOSABLE_GOAL_DELETE_MYSQL_ONLY");
+    }
+    private void afterDeleteFromOldSnapshot(UserAccount owner,long goal,Runnable mutation) throws Exception {
+        ExecutorService pool=Executors.newSingleThreadExecutor();
+        try {
+            var tx=new TransactionTemplate(transactions);
+            tx.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+            try {
+                tx.executeWithoutResult(status->{
+                    assertThat(jdbc.queryForObject("SELECT deleted FROM prp_goals WHERE id=?",Integer.class,goal)).isZero();
+                    try {
+                        pool.submit(()->{
+                            as(owner);
+                            try { goals.delete(goal); }
+                            finally { SecurityContextHolder.clearContext(); }
+                        }).get(30,TimeUnit.SECONDS);
+                    } catch(Exception e) { throw new IllegalStateException(e); }
+                    mutation.run();
+                });
+            } catch(ResponseStatusException denied) {
+                assertThat(denied.getStatusCode()).isIn(HttpStatus.NOT_FOUND,HttpStatus.CONFLICT);
+            }
+        } finally {
+            pool.shutdownNow();
+            assertThat(pool.awaitTermination(15,TimeUnit.SECONDS)).isTrue();
+        }
+    }
+    private int liveGoalEdges(long owner,long goal) {
+        String ref=Long.toString(goal);
+        return jdbc.queryForObject("SELECT COUNT(*) FROM prp_personal_assertions WHERE user_id=?"
+            +" AND status IN ('PENDING','CONFIRMED') AND ((subject_type='GOAL' AND subject_ref=?)"
+            +" OR (object_type='GOAL' AND object_ref=?))",Integer.class,owner,ref,ref);
+    }
+    @Test void goalDeletionRejectsLatePendingFromOldSnapshot() throws Exception {
+        disposableGoalRace();
+        var owner=users.create(key("goal_delete_"),"Synthetic owner","CI-only-hash",false);
+        try {
+            as(owner);
+            long goal=syntheticGoal().id();
+            afterDeleteFromOldSnapshot(owner,goal,()->memories.propose(pursuit(owner.id(),goal)));
+            assertThat(liveGoalEdges(owner.id(),goal)).as("POS_SR_01_LATE_PENDING").isZero();
+        } finally {
+            SecurityContextHolder.clearContext();
+            jdbc.update("DELETE FROM prp_personal_assertions WHERE user_id=?",owner.id());
+            jdbc.update("DELETE FROM prp_goals WHERE user_id=?",owner.id());
+            jdbc.update("DELETE FROM prp_users WHERE id=?",owner.id());
+        }
+    }
+    @Test void goalDeletionReplacementConfirmationAndRollback() throws Exception {
+        disposableGoalRace();
+        var owner=users.create(key("goal_lifecycle_"),"Synthetic owner","CI-only-hash",false);
+        var other=users.create(key("goal_foreign_"),"Synthetic other","CI-only-hash",false);
+        try {
+            as(owner);
+            long goal=syntheticGoal().id();
+            var p=new PersonalMemoryService.Proposed(GOAL,Long.toString(goal),NEEDS_SKILL,
+                LITERAL,null,"Synthetic skill",USER_INPUT,null,null,null,NORMAL,key("skill_"));
+            var original=memories.confirm(memories.propose(p).id());
+            var replacement=new PersonalMemoryService.Proposed(GOAL,Long.toString(goal),NEEDS_SKILL,
+                LITERAL,null,"New synthetic skill",USER_INPUT,null,null,null,NORMAL,key("replace_"));
+            afterDeleteFromOldSnapshot(owner,goal,()->memories.proposeReplacement(original.id(),replacement));
+            assertThat(liveGoalEdges(owner.id(),goal)).isZero();
+            long next=syntheticGoal().id();
+            var pending=memories.propose(pursuit(owner.id(),next));
+            as(other);
+            assertThatThrownBy(()->memories.confirm(pending.id())).isInstanceOf(ResponseStatusException.class);
+            assertThatThrownBy(()->goals.delete(next)).isInstanceOf(ResponseStatusException.class);
+            as(owner);
+            var tx=new TransactionTemplate(transactions);
+            tx.executeWithoutResult(status->{goals.delete(next);status.setRollbackOnly();});
+            assertThat(liveGoalEdges(owner.id(),next)).isEqualTo(1);
+            assertThat(goals.get(next).id()).isEqualTo(next);
+            afterDeleteFromOldSnapshot(owner,next,()->memories.confirm(pending.id()));
+            assertThat(liveGoalEdges(owner.id(),next)).isZero();
+            assertThat(memories.get(pending.id()).status()).isEqualTo("INVALID");
+        } finally {
+            SecurityContextHolder.clearContext();
+            jdbc.update("UPDATE prp_personal_assertions SET supersedes_id=NULL WHERE user_id=?",owner.id());
+            jdbc.update("DELETE FROM prp_personal_assertions WHERE user_id IN (?,?)",owner.id(),other.id());
+            jdbc.update("DELETE FROM prp_goals WHERE user_id IN (?,?)",owner.id(),other.id());
+            jdbc.update("DELETE FROM prp_users WHERE id IN (?,?)",owner.id(),other.id());
         }
     }
 }

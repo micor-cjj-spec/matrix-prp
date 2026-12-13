@@ -1,0 +1,93 @@
+name: POS goal delete RR review (disposable only)
+
+on:
+  push:
+    branches: [review/pos-goal-delete-20261214]
+    paths:
+      - '.github/workflows/pos-goal-delete-review.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  memory-replay-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root-password
+          MYSQL_DATABASE: matrix_prp
+          MYSQL_USER: matrix_prp
+          MYSQL_PASSWORD: ci-app-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping --silent"
+          --health-interval=10s --health-timeout=5s --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: app/backend/pom.xml
+      - name: Prepare pinned official Maven 3.9.16 (disposable CI only)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          bash -n app/deploy/mcp-staging/ci_prepare_maven_3916.sh
+          bash app/deploy/mcp-staging/ci_prepare_maven_3916.sh
+      - name: Apply video schema to real MySQL
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y default-mysql-client
+          for schema in app/docker/mysql/init/*.sql; do
+            MYSQL_PWD=ci-app-password mysql --default-character-set=utf8mb4 -h 127.0.0.1 -u matrix_prp matrix_prp < "$schema"
+          done
+          # Keep integration DB aligned with all immutable migrations after the historical V1-V7 bootstrap.
+          for schema in $(find app/backend/src/main/resources/db/migration -name 'V*__*.sql' | sort -V); do
+            version=$(basename "$schema" | sed -E 's/V([0-9]+)__.*/\1/')
+            if [ "$version" -gt 7 ]; then
+              MYSQL_PWD=ci-app-password mysql --default-character-set=utf8mb4 -h 127.0.0.1 -u matrix_prp matrix_prp < "$schema"
+            fi
+          done
+      - name: Reproduce original same-key memory race and validate fixed source
+        working-directory: app/backend
+        env:
+          MATRIX_PRP_DB_PASSWORD: ci-app-password
+          PRP_P35_DISPOSABLE_MYSQL: '1'
+          MATRIX_PRP_BOOTSTRAP_USERNAME: video_admin
+          MATRIX_PRP_BOOTSTRAP_PASSWORD: video-test-admin-password-2026
+          MATRIX_PRP_JWT_SECRET: ci-integration-only-secret-key-at-least-32-bytes
+          MATRIX_PRP_VIDEO_ROOT: ${{ runner.temp }}/prp-video-it
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          files=(src/main/java/com/matrix/prp/goals/GoalService.java src/main/java/com/matrix/prp/memory/PersonalMemoryService.java src/main/java/com/matrix/prp/ontology/PersonalOntologyReferenceGuard.java)
+          for f in "${files[@]}"; do
+            git show 89d3046818fe0e9b6bf14ff648cf983b577dd899:app/backend/"$f" > "$f"
+          done
+          mvn="$RUNNER_TEMP/apache-maven-3.9.16/bin/mvn"
+          report=target/surefire-reports/TEST-com.matrix.prp.PersonalOsAiConcurrencyDatabaseIT.xml
+          rm -f "$report"
+          if "$mvn" -B -Dtest=PersonalOsAiConcurrencyDatabaseIT#goalDeletionRejectsLatePendingFromOldSnapshot test; then
+            echo BASELINE_UNEXPECTED_PASS
+            exit 1
+          fi
+          python3 - "$report" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          cases=ET.parse(sys.argv[1]).getroot().findall("testcase")
+          assert len(cases)==1
+          failures=cases[0].findall("failure")
+          assert len(failures)==1 and "POS_SR_01_LATE_PENDING" in (failures[0].text or "")
+          print("BASELINE_POS_SR_01_REPRODUCED=YES")
+          PY
+          git restore -- "${files[@]}"
+          "$mvn" -B -Dtest=PersonalOsAiConcurrencyDatabaseIT,GoalServiceTests,PersonalMemoryServiceTests test
+          echo FIXED_POS_SR_01_FOCUSED=PASS
