@@ -34,7 +34,6 @@ test('initial health load reads the profile before daily data and respects an ex
   assert.match(view, /goalForm\.effectiveFrom = wellnessToday\(\)/)
 })
 
-
 test('home health daily date uses the owner timezone before reading calories', () => {
   const home = readFileSync(new URL('../src/views/DashboardView.vue', import.meta.url), 'utf8')
   const section = home.split('async function loadHomeWellnessDay() {')[1]

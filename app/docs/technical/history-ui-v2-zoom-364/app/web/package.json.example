@@ -1,0 +1,34 @@
+{
+  "name": "matrix-prp-web",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "node ../scripts/sync-features.mjs --check && node --test ../scripts/four-tab-navigation.test.mjs ../scripts/ui-v2-feature-preservation.test.mjs && node --test ../scripts/feature-impact.test.mjs ../scripts/deploy-workflow-contract.test.mjs && node --experimental-strip-types --test scripts/api-url.test.mjs scripts/mcp-scopes.test.mjs scripts/mcp-browser-pairing.test.mjs scripts/auth-session.test.mjs scripts/video-playback.test.mjs scripts/admin-access.test.mjs scripts/sse-parser.test.mjs scripts/chat-session-layout.test.mjs scripts/wellness-read-intent.test.mjs scripts/wellness-date.test.mjs scripts/json-clone.test.mjs scripts/task-planning.test.mjs scripts/meal-photo.test.mjs scripts/vocal-pitch.test.mjs && vue-tsc -b && vite build",
+    "preview": "vite preview",
+    "typecheck": "vue-tsc -b",
+    "features:check": "node ../scripts/sync-features.mjs --check",
+    "features:sync": "node ../scripts/sync-features.mjs",
+    "impact:check": "node --test ../scripts/feature-impact.test.mjs",
+    "impact:report": "node ../scripts/feature-impact.mjs"
+  },
+  "dependencies": {
+    "@element-plus/icons-vue": "^2.3.2",
+    "axios": "^1.7.9",
+    "echarts": "^5.6.0",
+    "element-plus": "^2.9.3",
+    "pinia": "^2.3.1",
+    "vue": "^3.5.13",
+    "vue-router": "^4.5.0"
+  },
+  "devDependencies": {
+    "@tsconfig/node22": "^22.0.0",
+    "@types/node": "^22.10.5",
+    "@vitejs/plugin-vue": "^5.2.1",
+    "@vue/tsconfig": "^0.7.0",
+    "typescript": "~5.7.3",
+    "vite": "^6.0.7",
+    "vue-tsc": "^2.2.0"
+  }
+}

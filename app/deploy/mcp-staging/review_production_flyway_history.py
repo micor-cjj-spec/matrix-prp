@@ -14,7 +14,6 @@ import zlib
 
 SCHEMA_DEFAULT = "matrix_prp"
 MIGRATIONS = Path(__file__).resolve().parents[2] / "backend/src/main/resources/db/migration"
-FUTURE_MIGRATION_POLICY = Path(__file__).resolve().parents[1] / "migration-policy.json"
 MIGRATION_PATTERN = re.compile(r"^V([1-9][0-9]*)__([a-zA-Z0-9_]+)\.sql$")
 KEYS = {"installed_rank", "version", "type", "script", "checksum", "success"}
 LEGACY_BASELINE_SCRIPT = "<< Flyway Baseline >>"
@@ -23,58 +22,49 @@ MAX_BYTES = 32 * 1024
 REVIEWABLE_TERMINAL_VERSIONS = frozenset((24, 28, 29))
 
 
-def source_scripts(folder=MIGRATIONS, future_policy=None):
-    """Review V1..V29 independently while refusing uncontracted future scripts.
+def source_scripts(folder=MIGRATIONS):
+    """Review historical V1-V29 only, but fail closed on unapproved V30+ SQL.
 
-    This production-metadata reviewer does NOT verify V30+ as deployed, and its
-    return value remains V1..V29 only. Later migrations are accepted as source
-    files only when exact bytes match a create-empty policy; release/controller
-    checks and restored-data preservation remain separate, mandatory gates.
+    Candidate additions must match their explicit create-empty policy and bytes.
+    Never treat this offline review as permission to migrate a real database.
     """
-    folder = Path(folder)
-    expected = {}
-    future = {}
+    expected, future = {}, {}
     for path in folder.iterdir():
-        if path.is_symlink() and MIGRATION_PATTERN.fullmatch(path.name):
-            raise ValueError("SYMLINK_MIGRATION_FORBIDDEN")
-        if not path.is_file():
-            continue
         match = MIGRATION_PATTERN.fullmatch(path.name)
+        if path.name.endswith(".sql") and (
+                match is None or path.is_symlink() or not path.is_file()):
+            raise ValueError("UNTRUSTED_CANDIDATE_MIGRATION_FILE")
         if match:
             version = int(match.group(1))
-            target = future if version > 29 else expected
-            if version in target:
+            entries = expected if version <= 29 else future
+            if version in entries:
                 raise ValueError("DUPLICATE_CANDIDATE_MIGRATION_VERSION")
-            target[version] = path.name
+            entries[version] = path.name if version <= 29 else path
     if set(expected) != set(range(1, 30)):
         raise ValueError("CANDIDATE_EXPECTED_MIGRATION_RANGE_NOT_1_TO_29")
     if future:
         if set(future) != set(range(30, max(future) + 1)):
-            raise ValueError("FUTURE_MIGRATION_VERSION_GAP")
-        if future_policy is None:
-            future_policy = FUTURE_MIGRATION_POLICY
-        policy = json.loads(Path(future_policy).read_text(encoding="utf-8"))
+            raise ValueError("NONCONTIGUOUS_FUTURE_MIGRATION_CHAIN")
+        policy_path = Path(__file__).resolve().parents[1] / "migration-policy.json"
+        if policy_path.is_symlink() or not policy_path.is_file():
+            raise ValueError("FUTURE_MIGRATION_POLICY_MISSING")
+        policy = json.loads(policy_path.read_text(encoding="utf-8"))
         if policy.get("schema_version") != 1 or not isinstance(policy.get("rules"), list):
-            raise ValueError("FUTURE_MIGRATION_CONTRACT_INVALID")
-        rules = [rule for rule in policy["rules"]
-                 if isinstance(rule, dict) and type(rule.get("version")) is int
-                 and rule["version"] > 29]
-        by_version = {rule["version"]: rule for rule in rules}
-        if len(rules) != len(by_version) or set(by_version) != set(future):
-            raise ValueError("FUTURE_MIGRATION_CONTRACT_MISSING_OR_DUPLICATE")
-        for version, name in future.items():
-            rule = by_version[version]
-            if (rule.get("file") != name or rule.get("mode") != "create-empty"
-                    or not isinstance(rule.get("tables"), list) or not rule["tables"]):
-                raise ValueError("FUTURE_MIGRATION_CONTRACT_INVALID")
-            candidate = folder / name
-            if candidate.stat().st_size > 1024 * 1024:
-                raise ValueError("FUTURE_MIGRATION_TOO_LARGE")
-            if hashlib.sha256(candidate.read_bytes()).hexdigest() != rule.get("sha256"):
-                raise ValueError("FUTURE_MIGRATION_CONTRACT_DIGEST_MISMATCH")
+            raise ValueError("FUTURE_MIGRATION_POLICY_INVALID")
+        rules = [r for r in policy["rules"]
+                 if isinstance(r, dict) and type(r.get("version")) is int
+                 and r["version"] > 29]
+        if len(rules) != len(future) or {r["version"] for r in rules} != set(future):
+            raise ValueError("FUTURE_MIGRATION_POLICY_VERSION_DRIFT")
+        for rule in rules:
+            path = future[rule["version"]]
+            if (rule.get("file") != path.name
+                    or rule.get("mode") != "create-empty"
+                    or not isinstance(rule.get("tables"), list)
+                    or not rule["tables"] or path.stat().st_size > 1024 * 1024
+                    or hashlib.sha256(path.read_bytes()).hexdigest() != rule.get("sha256")):
+                raise ValueError("FUTURE_MIGRATION_POLICY_DIGEST_OR_SCOPE_DRIFT")
     return expected
-
-
 
 def source_crc32(folder=MIGRATIONS):
     """Candidate SQL CRC32 by Flyway's line-oriented UTF-8 algorithm.
