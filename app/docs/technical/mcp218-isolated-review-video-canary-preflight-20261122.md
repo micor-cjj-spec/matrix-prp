@@ -3,7 +3,7 @@
 > **2026-12-13 历史保全声明：** 以下独立 Canary 是旧拓扑的离线准备设计，不是当前 V31 共享 Staging 实施规范。#533 已正式合并源码；#552 承接真实 OAuth、恢复、双账号与撤销验收。禁止依此建立、安装或启用另一个 Realm、客户端、主机、DNS 或授权。仅保留历史方案和测试证据，不能替代现行治理或现场批准。
 
 
-> **阶段：PREPARATION ONLY / NO DEPLOY / NO GRANT / NO MAIN MERGE**  
+> **阶段：PREPARATION ONLY / NO DEPLOY / NO GRANT / NO MAIN MERGE**
 > 准备范围于 2026-11-22 获用户同意：仅允许代码仓库内的方案、离线审查和验收/回滚清单准备。**未批准**启动主机容器、公开路由、安装 Keycloak 客户端、变更真实 Scope/owner grant、执行数据库备份/迁移、连接真实 ChatGPT 账号或发布生产。后续每项有状态变更的动作都要单独授权。
 
 ## 1. 唯一目标与当前证据
