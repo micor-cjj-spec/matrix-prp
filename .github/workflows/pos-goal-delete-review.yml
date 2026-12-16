@@ -29,7 +29,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 3
+          # Include the pinned baseline even when review-only commits are added.
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
@@ -69,10 +70,22 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          files=(src/main/java/com/matrix/prp/goals/GoalService.java src/main/java/com/matrix/prp/memory/PersonalMemoryService.java src/main/java/com/matrix/prp/ontology/PersonalOntologyReferenceGuard.java)
+          repo="$GITHUB_WORKSPACE"
+          baseline=89d3046818fe0e9b6bf14ff648cf983b577dd899
+          files=(
+            app/backend/src/main/java/com/matrix/prp/goals/GoalService.java
+            app/backend/src/main/java/com/matrix/prp/memory/PersonalMemoryService.java
+            app/backend/src/main/java/com/matrix/prp/ontology/PersonalOntologyReferenceGuard.java
+          )
+          git -C "$repo" merge-base --is-ancestor "$baseline" HEAD
           for f in "${files[@]}"; do
-            git show 89d3046818fe0e9b6bf14ff648cf983b577dd899:app/backend/"$f" > "$f"
+            git -C "$repo" cat-file -e "$baseline:$f"
+            git -C "$repo" cat-file -e "HEAD:$f"
           done
+          printf 'Baseline %s; candidate %s\n' "$baseline" "$(git -C "$repo" rev-parse HEAD)"
+          git -C "$repo" diff --quiet HEAD -- "${files[@]}"
+          git -C "$repo" restore --source="$baseline" --worktree -- "${files[@]}"
+          git -C "$repo" diff --quiet "$baseline" -- "${files[@]}"
           mvn="$RUNNER_TEMP/apache-maven-3.9.16/bin/mvn"
           report=target/surefire-reports/TEST-com.matrix.prp.PersonalOsAiConcurrencyDatabaseIT.xml
           rm -f "$report"
@@ -88,6 +101,7 @@ jobs:
           assert len(failures)==1 and "POS_SR_01_LATE_PENDING" in (failures[0].text or "")
           print("BASELINE_POS_SR_01_REPRODUCED=YES")
           PY
-          git restore -- "${files[@]}"
+          git -C "$repo" restore --source=HEAD --worktree -- "${files[@]}"
+          git -C "$repo" diff --quiet HEAD -- "${files[@]}"
           "$mvn" -B -Dtest=PersonalOsAiConcurrencyDatabaseIT,GoalServiceTests,PersonalMemoryServiceTests test
           echo FIXED_POS_SR_01_FOCUSED=PASS
