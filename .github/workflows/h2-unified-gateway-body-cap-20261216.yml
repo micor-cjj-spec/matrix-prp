@@ -1,0 +1,214 @@
+name: H2 unified staging body cap (disposable Nginx only)
+
+on:
+  push:
+    branches: [review/h2-unified-gateway-body-cap-20261216]
+    paths: [.github/workflows/h2-unified-gateway-body-cap-20261216.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  exact-nginx-route-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 13
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Verify exact source and run local Nginx with a synthetic upstream
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD^)" = 'a17212a73ae0f07a2722b898c4be22a23f093bc9'
+          test "$(git rev-parse HEAD~2)" = 'c99a7e52c5e8957877435bb3ca07eb7a9365cac1'
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/h2-unified-gateway-body-cap-20261216.yml'
+          printf 'H2_NGINX_PATCH_SOURCE=%s\n' "$(git rev-parse HEAD^)"
+          python3 - <<'PY'
+          import base64, concurrent.futures, hashlib, http.client, ipaddress, json, os, pathlib, re, subprocess, time, urllib.parse
+          from importlib.util import module_from_spec, spec_from_file_location
+          
+          repo=pathlib.Path.cwd()
+          scratch=pathlib.Path(os.environ["RUNNER_TEMP"])/"unified-body-cap"
+          scratch.mkdir()
+          host="unified-gateway-ci.invalid"
+          routes=("/api/wellness/ai/prepare", "/api/wellness/ai/chat/prepare")
+          path="app/deploy/unified-staging/nginx.conf.template"
+          old=subprocess.check_output(["git","show","c99a7e52c5e8957877435bb3ca07eb7a9365cac1:"+path],text=True)
+          new=(repo/path).read_text()
+          pattern=r"^    location \^~ /api/ \{\n[\s\S]*?^    \}\n"
+          m=re.findall(pattern,old,re.M)
+          assert len(m)==1 and "client_max_body_size 8m;" in m[0]
+          clone=m[0]
+          note="    # Same upstream rules as /api/; only the two image-upload request envelopes are smaller.\n"
+          blocks=note+"\n".join(clone.replace("location ^~ /api/ {",f"location = {p} {{").replace("client_max_body_size 8m;","client_max_body_size 3m;") for p in routes)+"\n"
+          assert old.count(clone)==1 and new==old.replace(clone,blocks+clone)
+          assert new.count("client_max_body_size 3m;")==2
+          print("H2_EXACT_PROXY_RULES=PASS unchanged_existing_template_including_MCP_and_404",flush=True)
+          
+          spec=spec_from_file_location("readonly_renderer",repo/"app/deploy/unified-staging/render_mcp_readonly_gateway.py")
+          renderer=module_from_spec(spec)
+          spec.loader.exec_module(renderer)
+          opt_in=renderer.render(new)
+          assert opt_in.replace(blocks,"",1)==renderer.render(old)
+          print("H2_EXISTING_OPT_IN_RENDER_UNCHANGED=PASS",flush=True)
+          
+          lit=scratch/"literal.conf"
+          lit.write_text(new.replace("${PRP_STAGE_HOST}",host))
+          opt=scratch/"rendered-opt-in.conf"
+          opt.write_text(opt_in.replace("${PRP_STAGE_HOST}",host))
+          scaled=scratch/"scaled.conf"
+          scaled.write_text(lit.read_text().replace("client_max_body_size 3m;","client_max_body_size 1k;").replace(
+              "server_tokens off;","server_tokens off;\n    client_body_buffer_size 256;\n    client_body_temp_path /ci-body;\n    client_body_in_file_only clean;",1))
+          spool=scratch/"body"
+          spool.mkdir(mode=0o777)
+          spool.chmod(0o777)
+          smoke="/api/video/uploads/synthetic-capped-check/parts/1"
+          backend=scratch/"backend.py"
+          backend.write_text('''import hashlib,json,time
+          from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+          class Handler(BaseHTTPRequestHandler):
+              protocol_version="HTTP/1.1"
+              def do_request(self):
+                  data=self.rfile.read(int(self.headers.get("Content-Length","0")))
+                  authorized=self.headers.get("Authorization")=="Bearer CI-SYNTHETIC-ONLY"
+                  witness={"path":self.path,"method":self.command,"body_sha256":hashlib.sha256(data).hexdigest(),
+                           "length":len(data),"version":self.request_version,"host":self.headers.get("Host"),
+                           "forwarded_host":self.headers.get("X-Forwarded-Host"),
+                           "forwarded_proto":self.headers.get("X-Forwarded-Proto"),
+                           "forwarded_for":self.headers.get("X-Forwarded-For"),"authorized":authorized}
+                  print("MOCK "+json.dumps(witness),flush=True)
+                  if "loopback=hold" in self.path: time.sleep(2.0)
+                  out=json.dumps(witness).encode()
+                  self.send_response(200 if authorized else 401)
+                  self.send_header("Content-Type","application/json")
+                  self.send_header("Content-Length",str(len(out)))
+                  self.end_headers()
+                  self.wfile.write(out)
+              do_GET=do_POST=do_PUT=do_request
+              def log_message(self,*ignored): pass
+          server=ThreadingHTTPServer(("0.0.0.0",8080),Handler)
+          print("MOCK_READY",flush=True)
+          server.serve_forever()
+          ''')
+          def call(*args):
+              p=subprocess.run(args,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=100)
+              if p.returncode: raise RuntimeError(f"{args[:2]} failed: {p.stdout[-4000:]}")
+              return p.stdout.strip()
+          
+          scope="prp-h2-"+os.environ["GITHUB_RUN_ID"]
+          net=scope+"-net"
+          gw=scope+"-nginx"
+          mock=scope+"-backend"
+          image="nginx:1.29-alpine"
+          token="Bearer CI-SYNTHETIC-ONLY"
+          jwt_marker="192.0.2.17"
+          jpeg=base64.b64decode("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")
+          webp=base64.b64decode("UklGRggCAABXRUJQVlA4WAoAAAAYAAAAXwAAPwAAVlA4TJQBAAAvX8APEDdAJmCxdkqr4BdBBkkUso0AHclBnvdrQCZgsQhC6Kmlyy3H/AfAvG6k1dsl4gFybbttI08qQHE/mgpkuwGdgwKcWIAT+q+BAj7CpG1E/xm4baQonVUXjm/pDZt/SYcilUWB+kjKGZl4ckTGTYZGSt0jnBqoYzDkEZZCjajWqPTHQSRvBFJmiDO88lUdRIqEy5sAx2o+j5nLo5bnRNIMgO+AOslC1FezAD4jdtqFWUXkkDsz4og5aGYMM4+QghmczqyqRdHVYrm2RvKBW/ygX5/FlRGwxY88QRV/Cl/Tqu3urhkDLLTf7SYp+d/96C5K++rImiC0atISHfdauXIWnYJ5TKK2jjXWihw6dT2E3a+WSg+QV5B4+qGKvgFcdSep1SZw1nBxlWXIIQbohsY048DoU/ZE44FZOlGPhh1ucLDauBAc1kbR4qbOIKomy+559dODa+IuyDyohSFo6oqqupQSXnf0LYDH1zUejXUtf91MX5fT1/38fUX6viV9X5S+70rf16XvG7P3pdn73r9QG0VYSUZOAAAATU0AKgAAAAgAAgEOAAIAAAAnAAAAJgESAAMAAAABAAEAAAAAAABQUlBfU1lOVEhFVElDX01FVEFEQVRBX01BUktFUl8yMDI2MTIxNgAA")
+          print("H2_SYNTHETIC_SOURCE normal_jpg_sha="+hashlib.sha256(jpeg).hexdigest()+" normal_webp_sha="+hashlib.sha256(webp).hexdigest(),flush=True)
+          boundary="prp-ci-ordinary-fixture"
+          def multipart(n):
+              start=(f"--{boundary}\r\nContent-Disposition: form-data; name=\"text\"\r\n\r\n").encode()
+              content=(f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"plate.webp\"\r\nContent-Type: image/webp\r\n\r\n").encode()
+              end=(f"\r\n--{boundary}--\r\n").encode()
+              count=n-len(start+content+webp+end)
+              assert 0<count<1500
+              return start+(b"s"*count)+content+webp+end
+          
+          def request(port, method, route, body=None, supplied_host=host, auth=token, mime="application/octet-stream"):
+              h={"Host":supplied_host,"Authorization":auth,"X-Forwarded-Host":"untrusted.invalid",
+                 "X-Forwarded-Proto":"http","X-Forwarded-For":jwt_marker,"Content-Type":mime}
+              con=http.client.HTTPConnection("127.0.0.1",port,timeout=12)
+              try:
+                  con.request(method,route,body,headers=h)
+                  r=con.getresponse()
+                  return r.status,dict((k.lower(),v) for k,v in r.getheaders()),r.read()
+              finally:
+                  con.close()
+          
+          def witnessed(result,status,path,method,body):
+              code, headers, raw=result
+              assert code==status,(path,code,raw[:160])
+              v=json.loads(raw)
+              assert v["path"]==path and v["method"]==method and v["version"]=="HTTP/1.1"
+              assert v["body_sha256"]==hashlib.sha256(body).hexdigest() and v["length"]==len(body)
+              assert v["host"]==v["forwarded_host"]==host and v["forwarded_proto"]=="https"
+              assert v["forwarded_for"]!=jwt_marker and ipaddress.ip_address(v["forwarded_for"])
+              assert v["authorized"]==(status==200)
+              assert headers.get("cache-control")=="no-store"
+          
+          def calls():
+              log=call("docker","logs",mock)
+              return [json.loads(line[5:]) for line in log.splitlines() if line.startswith("MOCK ")]
+          
+          try:
+              call("docker","pull",image)
+              call("docker","pull","python:3.12-alpine")
+              call("docker","network","create",net)
+              call("docker","run","-d","--name",mock,"--network",net,"--network-alias","backend",
+                   "-v",f"{backend}:/mock.py:ro","python:3.12-alpine","python","/mock.py")
+              for _ in range(60):
+                  if "MOCK_READY" in call("docker","logs",mock): break
+                  time.sleep(.1)
+              else: raise RuntimeError("mock startup")
+              for config in (lit,opt):
+                  syntax=call("docker","run","--rm","--network",net,"-v",f"{config}:/etc/nginx/conf.d/default.conf:ro",image,"nginx","-t")
+                  assert "test is successful" in syntax,syntax
+                  print("H2_LITERAL_3M_NGINX_SYNTAX=PASS "+config.name,flush=True)
+              call("docker","run","-d","--name",gw,"--network",net,"-p","127.0.0.1::8080",
+                   "-v",f"{scaled}:/etc/nginx/conf.d/default.conf:ro","-v",f"{spool}:/ci-body",image)
+              port=int(call("docker","port",gw,"8080/tcp").rsplit(":",1)[1])
+              for _ in range(50):
+                  try:
+                      ready=request(port,"GET","/bootstrap-check")
+                      if ready[0]==404: break
+                  except OSError: pass
+                  time.sleep(.1)
+              else: raise RuntimeError("nginx startup")
+              print("H2_NGINX_RUNTIME "+call("docker","exec",gw,"nginx","-v"),flush=True)
+              media=f"multipart/form-data; boundary={boundary}"
+              for route in routes:
+                  target=route+"?probe=boundary"
+                  allowed=multipart(1024)
+                  witnessed(request(port,"POST",target,allowed,mime=media),200,target,"POST",allowed)
+                  count=len(calls())
+                  blocked=request(port,"POST",target,multipart(1025),mime=media)
+                  assert blocked[0]==413,(route,blocked[0])
+                  assert blocked[1].get("cache-control")=="no-store"
+                  assert len(calls())==count, f"unexpected backend hit on {route}"
+                  print(f"H2_TARGET_PASS {route} allowed=1024 edge_413_at=1025 no_upstream_hit",flush=True)
+              witnessed(request(port,"POST",routes[0],multipart(1024),auth="Bearer synthetic-rejected",mime=media),401,routes[0],"POST",multipart(1024))
+              count=len(calls())
+              for route in ("/prp/api/wellness/ai/prepare","/prp/api/wellness/ai/chat/prepare","/api/mcp"):
+                  assert request(port,"POST",route,multipart(1024),mime=media)[0]==404
+              assert request(port,"POST",routes[0],multipart(1024),supplied_host="rejected.invalid",mime=media)[0]==421
+              redirect=request(port,"GET","/prp")
+              assert redirect[0]==301 and urllib.parse.urlsplit(redirect[1]["location"]).path=="/prp/"
+              assert len(calls())==count
+              print("H2_PRESERVED_AUTH_FORWARDING_REDIRECT_AND_DENIALS=PASS",flush=True)
+              hold=smoke+"?loopback=hold"
+              with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+                  fut=pool.submit(request,port,"PUT",hold,jpeg)
+                  observed=False
+                  for _ in range(70):
+                      if any(p.is_file() for p in spool.rglob("*")):
+                          observed=True
+                          break
+                      if fut.done(): break
+                      time.sleep(.04)
+                  witnessed(fut.result(timeout=14),200,hold,"PUT",jpeg)
+              assert observed,"no temporary body file observed in test-only observable mode"
+              for _ in range(45):
+                  if not any(p.is_file() for p in spool.rglob("*")): break
+                  time.sleep(.05)
+              assert not any(p.is_file() for p in spool.rglob("*"))
+              print("H2_UNRELATED_VIDEO_CHUNK_AND_NORMAL_PROXY_TEMP_CLEANUP=PASS synthetic_jpg_bytes="+str(len(jpeg))
+                    +" temp_observed=1 temp_after=0 test_only_client_body_in_file_only=clean",flush=True)
+              print("H2_NGINX_ISOLATED_GATE=PASS literal_3m_syntax tested_live_with_scaled_1k_not_production",flush=True)
+          finally:
+              # Remove only job-private containers and network.
+              for args in [("rm","-f",gw),("rm","-f",mock),("network","rm",net)]:
+                  subprocess.run(("docker",*args),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30,check=False)
+          
+          PY
