@@ -1,0 +1,57 @@
+name: H2 wellness normalization prototype (disposable only)
+
+on:
+  push:
+    branches: [review/h2-privacy-normalization-20261216]
+    paths: [.github/workflows/h2-privacy-normalization-20261216.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  h2-upload-mock-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Verify exact isolated source before any build
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD^)" = 'b7695eb51a993721c12a7de07e4f6577da3be714'
+          test "$(git rev-parse HEAD~2)" = '389744011b5d93ec98794861cb577fc4016ccded'
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/h2-privacy-normalization-20261216.yml'
+          printf 'H2_EXACT_PROTOTYPE_SOURCE=%s\n' "$(git rev-parse HEAD^)"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: app/backend/pom.xml
+      - name: Prepare pinned Maven 3.9.16
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          bash app/deploy/mcp-staging/ci_prepare_maven_3916.sh
+      - name: Run only upload normalization and vision privacy mocks
+        working-directory: app/backend
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          "$RUNNER_TEMP/apache-maven-3.9.16/bin/mvn" -B -Dstyle.color=never \
+            -Dtest=WellnessImageNormalizationTests,WellnessVisionPrivacyTests test
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          for name,count in (("WellnessImageNormalizationTests",12),("WellnessVisionPrivacyTests",3)):
+              p=Path(f"target/surefire-reports/TEST-com.matrix.prp.wellness.{name}.xml")
+              cases=ET.parse(p).getroot().findall("testcase")
+              assert len(cases)==count, (name,len(cases))
+              assert all(case.find(tag) is None for case in cases for tag in ("failure","error","skipped"))
+              for case in cases:
+                  print(f"H2_CASE_PASS {name}.{case.get('name')}")
+              print(f"H2_EXACT_SUITE_PASS {name} {count}/{count}")
+          PY
