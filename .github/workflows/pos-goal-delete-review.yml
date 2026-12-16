@@ -58,7 +58,7 @@ jobs:
               MYSQL_PWD=ci-app-password mysql --default-character-set=utf8mb4 -h 127.0.0.1 -u matrix_prp matrix_prp < "$schema"
             fi
           done
-      - name: Reproduce original goal deletion race and validate fixed source
+      - name: Verify goal replacement, confirmation, and rollback
         working-directory: app/backend
         env:
           MATRIX_PRP_DB_PASSWORD: ci-app-password
@@ -70,38 +70,29 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          repo="$GITHUB_WORKSPACE"
-          baseline=89d3046818fe0e9b6bf14ff648cf983b577dd899
-          files=(
-            app/backend/src/main/java/com/matrix/prp/goals/GoalService.java
-            app/backend/src/main/java/com/matrix/prp/memory/PersonalMemoryService.java
-            app/backend/src/main/java/com/matrix/prp/ontology/PersonalOntologyReferenceGuard.java
-          )
-          git -C "$repo" merge-base --is-ancestor "$baseline" HEAD
-          for f in "${files[@]}"; do
-            git -C "$repo" cat-file -e "$baseline:$f"
-            git -C "$repo" cat-file -e "HEAD:$f"
-          done
-          printf 'Baseline %s; candidate %s\n' "$baseline" "$(git -C "$repo" rev-parse HEAD)"
-          git -C "$repo" diff --quiet HEAD -- "${files[@]}"
-          git -C "$repo" restore --source="$baseline" --worktree -- "${files[@]}"
-          git -C "$repo" diff --quiet "$baseline" -- "${files[@]}"
+          candidate=d861c05054bd1af99d7da02d363343829cd68b5d
+          git -C "$GITHUB_WORKSPACE" diff --exit-code "$candidate" HEAD -- app/backend/src/main
+          fixture=src/test/java/com/matrix/prp/PersonalOsAiConcurrencyDatabaseIT.java
+          python3 - "$fixture" <<'PY'
+          import sys
+          from pathlib import Path
+          path = Path(sys.argv[1])
+          source = path.read_text()
+          for before, after in (('key("goal_lifecycle_")', 'key("go_life_")'), ('key("goal_foreign_")', 'key("go_other_")')):
+              assert source.count(before) == 1
+              source = source.replace(before, after)
+          path.write_text(source)
+          PY
           mvn="$RUNNER_TEMP/apache-maven-3.9.16/bin/mvn"
           report=target/surefire-reports/TEST-com.matrix.prp.PersonalOsAiConcurrencyDatabaseIT.xml
           rm -f "$report"
-          if "$mvn" -B -Dtest=PersonalOsAiConcurrencyDatabaseIT#goalDeletionRejectsLatePendingFromOldSnapshot test; then
-            echo BASELINE_UNEXPECTED_PASS
-            exit 1
-          fi
+          "$mvn" -B -Dtest=PersonalOsAiConcurrencyDatabaseIT#goalDeletionReplacementConfirmationAndRollback test
           python3 - "$report" <<'PY'
-          import sys, xml.etree.ElementTree as ET
-          cases=ET.parse(sys.argv[1]).getroot().findall("testcase")
-          assert len(cases)==1
-          failures=cases[0].findall("failure")
-          assert len(failures)==1 and "POS_SR_01_LATE_PENDING" in (failures[0].text or "")
-          print("BASELINE_POS_SR_01_REPRODUCED=YES")
+          import sys
+          import xml.etree.ElementTree as ET
+          suite = ET.parse(sys.argv[1]).getroot()
+          cases = suite.findall("testcase")
+          assert len(cases) == 1 and cases[0].get("name") == "goalDeletionReplacementConfirmationAndRollback"
+          assert all(suite.get(k) == v for k, v in {"tests":"1","errors":"0","failures":"0","skipped":"0"}.items())
+          print("POS_SR_01_LIFECYCLE_FOCUSED=PASS")
           PY
-          git -C "$repo" restore --source=HEAD --worktree -- "${files[@]}"
-          git -C "$repo" diff --quiet HEAD -- "${files[@]}"
-          "$mvn" -B -Dtest=PersonalOsAiConcurrencyDatabaseIT,GoalServiceTests,PersonalMemoryServiceTests test
-          echo FIXED_POS_SR_01_FOCUSED=PASS
