@@ -52,6 +52,7 @@ public class WellnessAiDraftService {
     private final boolean springAiStructuredEnabled;
     private final SpringAiVisionModelClient visionModel;
     private final boolean springAiVisionEnabled;
+    private final WellnessImageNormalizer imageNormalizer;
     private final int userRequests, globalRequests;
     private final long userTokens, globalTokens;
     private final HttpClient http=AiEgressTransport.httpClient().connectTimeout(Duration.ofSeconds(6)).build();
@@ -73,7 +74,16 @@ public class WellnessAiDraftService {
         @Value("${matrix-prp.ai.global-monthly-requests:10000}") int globalRequests,
         @Value("${matrix-prp.ai.user-monthly-reserved-tokens:12000000}") long userTokens,
         @Value("${matrix-prp.ai.global-monthly-reserved-tokens:60000000}") long globalTokens) {
+        this(db,wellness,settings,usage,json,structuredModel,structuredEnabled,visionModel,visionEnabled,
+            userRequests,globalRequests,userTokens,globalTokens,new WellnessImageNormalizer());
+    }
+
+    WellnessAiDraftService(JdbcTemplate db, WellnessService wellness, AiSettingsService settings,
+        AiStore usage, ObjectMapper json, SpringAiStructuredModelClient structuredModel, boolean structuredEnabled,
+        SpringAiVisionModelClient visionModel, boolean visionEnabled,
+        int userRequests, int globalRequests, long userTokens, long globalTokens, WellnessImageNormalizer imageNormalizer) {
         this.db=db; this.wellness=wellness; this.settings=settings; this.usage=usage; this.json=json;
+        this.imageNormalizer=Objects.requireNonNull(imageNormalizer);
         this.structuredModel=structuredModel; this.springAiStructuredEnabled=structuredEnabled;
         this.visionModel=visionModel; this.springAiVisionEnabled=visionEnabled;
         this.userRequests=userRequests;this.globalRequests=globalRequests;
@@ -286,13 +296,9 @@ public class WellnessAiDraftService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Describe the record in 1-1500 characters");
         byte[] bytes=null;
         String mime=null;
-        if(image!=null && !image.isEmpty()){
-            if(image.getSize()>3_000_000)
-                throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE,"Image must be <=3MB");
-            try { bytes=image.getBytes(); }
-            catch(Exception e){throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Cannot read image");}
-            mime=detect(bytes);
-            if(mime==null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Supported: JPEG, PNG, WebP");
+        if(image!=null){
+            bytes=imageNormalizer.normalize(image);
+            mime=WellnessImageNormalizer.OUTPUT_MIME;
         }
         var config=settings.resolve(user);
         String model=config.model();

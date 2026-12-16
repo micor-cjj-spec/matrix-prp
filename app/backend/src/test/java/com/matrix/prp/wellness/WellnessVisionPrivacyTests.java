@@ -96,7 +96,7 @@ class WellnessVisionPrivacyTests {
         assertThatThrownBy(()->service().getDraft(preview.draftId()))
             .isInstanceOfSatisfying(ResponseStatusException.class,e->
                 assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
-        verify(db).queryForList(contains("WHERE id=? AND user_id=?"),preview.draftId(),18L);
+        verify(db).queryForList(contains("WHERE id=? AND user_id=?"),eq(preview.draftId()),eq(18L));
     }
     @Test void retainsTextOnlyExercisePreview() {
         when(text.complete(any(),anyList(),eq(2500)))
