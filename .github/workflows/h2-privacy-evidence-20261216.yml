@@ -1,4 +1,4 @@
-name: H2 privacy independent evidence (disposable only)
+name: H2 privacy mock fixture follow-up (disposable only)
 
 on:
   push:
@@ -9,185 +9,59 @@ permissions:
   contents: read
 
 jobs:
-  h2-priv-02-mocks:
+  h2-priv-02-one-case:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
-      - name: "Verify exact health source and review-only workflow overlay"
+      - name: Verify fixed application source is exactly the health candidate
         shell: bash
         run: |
           set -Eeuo pipefail
-          test "$(git rev-parse HEAD^)" = '389744011b5d93ec98794861cb577fc4016ccded'
-          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/h2-privacy-evidence-20261216.yml'
+          test "$(git rev-parse HEAD^)" = 'f42bf3459a786b0f0e1f12f6eda90739af43fed4'
+          test "$(git rev-parse HEAD~2)" = '389744011b5d93ec98794861cb577fc4016ccded'
+          test "$(git diff --name-only 389744011b5d93ec98794861cb577fc4016ccded HEAD)" = '.github/workflows/h2-privacy-evidence-20261216.yml'
           test "$(git rev-parse HEAD:app/backend/src/main/java/com/matrix/prp/wellness/WellnessAiDraftService.java)" = 'bcfa794d64d7349c0371193b242f7a38d74fe991'
           test "$(git rev-parse HEAD:app/backend/src/test/java/com/matrix/prp/wellness/WellnessVisionPrivacyTests.java)" = 'd44f283551063e0b930f899991f179263707b72d'
-          printf 'H2_EXACT_SOURCE=%s\n' "$(git rev-parse HEAD^)"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
           cache: maven
           cache-dependency-path: app/backend/pom.xml
-      - name: "Prepare pinned Maven 3.9.16"
+      - name: Prepare pinned Maven 3.9.16
         shell: bash
         run: |
           set -Eeuo pipefail
           bash app/deploy/mcp-staging/ci_prepare_maven_3916.sh
-      - name: "Run exactly the three health vision mock tests"
-        working-directory: app/backend
+      - name: Correct Mockito arguments on the runner and repeat only the one blocked mock
         shell: bash
         run: |
           set -Eeuo pipefail
-          "$RUNNER_TEMP/apache-maven-3.9.16/bin/mvn" -B -Dstyle.color=never -Dtest=WellnessVisionPrivacyTests test
+          fixture='app/backend/src/test/java/com/matrix/prp/wellness/WellnessVisionPrivacyTests.java'
+          trap 'git restore --worktree -- "$fixture"' EXIT
+          python3 - "$fixture" <<'PY'
+          import sys
+          from pathlib import Path
+          p = Path(sys.argv[1])
+          old = 'verify(db).queryForList(contains("WHERE id=? AND user_id=?"),preview.draftId(),18L);'
+          new = 'verify(db).queryForList(contains("WHERE id=? AND user_id=?"),eq(preview.draftId()),eq(18L));'
+          original = p.read_text(encoding="utf-8")
+          assert original.count(old) == 1
+          p.write_text(original.replace(old,new,1),encoding="utf-8")
+          print("H2_PRIV_02_FIXTURE_MATCHERS_ONLY=YES")
+          PY
+          test "$(git diff --name-only)" = "$fixture"
+          cd app/backend
+          "$RUNNER_TEMP/apache-maven-3.9.16/bin/mvn" -B -Dstyle.color=never '-Dtest=WellnessVisionPrivacyTests#preservesMealPreviewWithoutModelFreeTextOrFinalWrite' test
           python3 - 'target/surefire-reports/TEST-com.matrix.prp.wellness.WellnessVisionPrivacyTests.xml' <<'PY'
           import sys
           import xml.etree.ElementTree as ET
-          root = ET.parse(sys.argv[1]).getroot()
-          cases = root.findall("testcase")
-          assert {case.get("name") for case in cases} == {
-              "refusesNonMealVisionBeforeDraftOrBusinessWrite",
-              "preservesMealPreviewWithoutModelFreeTextOrFinalWrite",
-              "retainsTextOnlyExercisePreview",
-          }
-          assert len(cases) == 3 and all(case.find(tag) is None for case in cases for tag in ("failure", "error", "skipped"))
-          print("H2_PRIV_02_EXACT_MOCKS=3/3_PASS")
+          cases=ET.parse(sys.argv[1]).getroot().findall("testcase")
+          assert len(cases)==1 and cases[0].get("name")=="preservesMealPreviewWithoutModelFreeTextOrFinalWrite"
+          assert all(cases[0].find(tag) is None for tag in ("failure","error","skipped"))
+          print("H2_PRIV_02_MATCHER_CORRECTED_ONE_CASE=PASS")
           PY
-  h2-priv-01-dependency:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-      - name: "Verify exact health source and review-only workflow overlay"
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          test "$(git rev-parse HEAD^)" = '389744011b5d93ec98794861cb577fc4016ccded'
-          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/h2-privacy-evidence-20261216.yml'
-          test "$(git rev-parse HEAD:app/backend/src/main/java/com/matrix/prp/wellness/WellnessAiDraftService.java)" = 'bcfa794d64d7349c0371193b242f7a38d74fe991'
-          test "$(git rev-parse HEAD:app/backend/src/test/java/com/matrix/prp/wellness/WellnessVisionPrivacyTests.java)" = 'd44f283551063e0b930f899991f179263707b72d'
-          printf 'H2_EXACT_SOURCE=%s\n' "$(git rev-parse HEAD^)"
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: maven
-          cache-dependency-path: app/backend/pom.xml
-      - name: "Prepare pinned Maven 3.9.16"
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          bash app/deploy/mcp-staging/ci_prepare_maven_3916.sh
-      - name: "Build the Spring Boot JAR with the pinned WebP dependency on the disposable runner only"
-        working-directory: app/backend
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          python3 - pom.xml <<'PY'
-          from pathlib import Path
-          import sys, xml.etree.ElementTree as ET
-          p = Path(sys.argv[1])
-          ns = "{http://maven.apache.org/POM/4.0.0}"
-          root = ET.parse(p).getroot()
-          assert root.tag == ns + "project"
-          deps = root.find(ns + "dependencies")
-          assert deps is not None
-          assert all(d.findtext(ns + "artifactId") != "imageio-webp" for d in deps)
-          new = ET.SubElement(deps, ns + "dependency")
-          for k, v in (("groupId","com.twelvemonkeys.imageio"),("artifactId","imageio-webp"),("version","3.15.3")):
-              ET.SubElement(new,ns+k).text=v
-          ET.register_namespace("",ns[1:-1])
-          ET.ElementTree(root).write(p,encoding="utf-8",xml_declaration=True)
-          PY
-          mvn="$RUNNER_TEMP/apache-maven-3.9.16/bin/mvn"
-          "$mvn" -B -Dstyle.color=never -Dmaven.test.skip=true package
-          "$mvn" -B -Dstyle.color=never dependency:tree '-Dincludes=com.twelvemonkeys.imageio:*,com.twelvemonkeys.common:*'
-          test -f target/matrix-prp-backend-0.0.1-SNAPSHOT.jar
-      - name: "Verify nested JAR SPI and decode only ordinary synthetic JPEG, PNG and WebP"
-        working-directory: app/backend
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          jar_path="$PWD/target/matrix-prp-backend-0.0.1-SNAPSHOT.jar"
-          probe="$RUNNER_TEMP/prp-h2-webp-probe"
-          mkdir -p "$probe/classes"
-          python3 - "$jar_path" <<'PY'
-          import hashlib, io, sys, zipfile
-          with zipfile.ZipFile(sys.argv[1]) as boot:
-              jars = sorted(n for n in boot.namelist() if n.startswith("BOOT-INF/lib/") and (
-                  "imageio-webp-" in n or "imageio-core-" in n or "imageio-metadata-" in n or
-                  "common-lang-" in n or "common-io-" in n or "common-image-" in n))
-              expected = {f"BOOT-INF/lib/{a}-3.15.3.jar" for a in (
-                  "imageio-webp","imageio-core","imageio-metadata","common-lang","common-io","common-image")}
-              assert set(jars) == expected, jars
-              for name in jars:
-                  blob=boot.read(name)
-                  print(f"PINNED_RUNTIME_JAR {name.rsplit('/',1)[-1]} SHA256={hashlib.sha256(blob).hexdigest()}")
-                  if "/imageio-webp-" in name:
-                      with zipfile.ZipFile(io.BytesIO(blob)) as plugin:
-                          assert b"com.twelvemonkeys.imageio.plugins.webp.WebPImageReaderSpi" in plugin.read(
-                              "META-INF/services/javax.imageio.spi.ImageReaderSpi")
-          PY
-          cat > "$probe/H2WebpSpiProbe.java" <<'JAVA'
-          import java.awt.image.BufferedImage;
-          import java.io.ByteArrayInputStream;
-          import java.io.ByteArrayOutputStream;
-          import java.util.Base64;
-          import javax.imageio.ImageIO;
-          import javax.imageio.ImageReader;
-          import javax.imageio.stream.MemoryCacheImageInputStream;
-          
-          public final class H2WebpSpiProbe {
-              public static void main(String[] args) throws Exception {
-                  // Hand-generated 3×2 solid-color-and-dot lossless fixture made with Pillow, no external image.
-                  byte[] webp = Base64.getDecoder().decode("UklGRiQAAABXRUJQVlA4TBcAAAAvAkAAAA9wrfq3+d5Ca/5DCzc4iOh/CAA=");
-                  BufferedImage fixture = new BufferedImage(3, 2, BufferedImage.TYPE_INT_RGB);
-                  fixture.setRGB(0, 0, 0xB45228);
-                  decode("JPEG", encode(fixture,"jpeg"), false);
-                  decode("PNG", encode(fixture,"png"), false);
-                  decode("WEBP", webp, true);
-                  System.out.println("H2_PRIV_01_DEPENDENCY_ONLY_BOOT_SPI=PASS");
-              }
-          
-              private static byte[] encode(BufferedImage image, String format) throws Exception {
-                  ByteArrayOutputStream out = new ByteArrayOutputStream();
-                  if (!ImageIO.write(image, format, out)) throw new IllegalStateException("No writer: " + format);
-                  return out.toByteArray();
-              }
-          
-              private static void decode(String format, byte[] image, boolean webp) throws Exception {
-                  try (MemoryCacheImageInputStream stream = new MemoryCacheImageInputStream(new ByteArrayInputStream(image))) {
-                      var readers = ImageIO.getImageReaders(stream);
-                      if (!readers.hasNext()) throw new IllegalStateException("No decoder for " + format);
-                      ImageReader reader = readers.next();
-                      try {
-                          if (!reader.getFormatName().equalsIgnoreCase(format)) throw new IllegalStateException("Wrong format");
-                          reader.setInput(stream, false, false);
-                          if (reader.getWidth(0) != 3 || reader.getHeight(0) != 2) throw new IllegalStateException("Wrong header dimensions");
-                          BufferedImage decoded = reader.read(0);
-                          if (decoded.getWidth() != 3 || decoded.getHeight() != 2) throw new IllegalStateException("Wrong dimensions");
-                          if (webp) {
-                              if (decoded.getRGB(0, 0) != 0xFFBE5A16 || decoded.getRGB(1, 0) != 0xFF2B4F70)
-                                  throw new IllegalStateException("Wrong lossless pixel values");
-                              String location = String.valueOf(reader.getClass().getProtectionDomain().getCodeSource().getLocation());
-                              if (!reader.getClass().getName().equals("com.twelvemonkeys.imageio.plugins.webp.WebPImageReader")
-                                      || !location.contains("BOOT-INF/lib/imageio-webp-3.15.3.jar"))
-                                  throw new IllegalStateException("WebP reader not from the pinned nested JAR");
-                          }
-                          System.out.println("ORDINARY_SYNTHETIC_" + format + "=PASS, reader=" + reader.getClass().getName());
-                      } finally {
-                          reader.dispose();
-                      }
-                  }
-              }
-          }
-          JAVA
-          javac -d "$probe/classes" "$probe/H2WebpSpiProbe.java"
-          java -Djava.awt.headless=true -Dloader.main=H2WebpSpiProbe -Dloader.path="$probe/classes/" \
-            -cp "$jar_path" org.springframework.boot.loader.launch.PropertiesLauncher
