@@ -1,0 +1,318 @@
+name: H2 upload and WebP package evidence (disposable only)
+
+on:
+  push:
+    branches: [review/h2-upload-package-evidence-20261216]
+    paths: [.github/workflows/h2-upload-package-evidence-20261216.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  exact-h2-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: "Verify exact prototype and isolated evidence-only overlay"
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD^)" = 'b7695eb51a993721c12a7de07e4f6577da3be714'
+          test "$(git diff --name-only HEAD^ HEAD)" = '.github/workflows/h2-upload-package-evidence-20261216.yml'
+          printf 'H2_EXACT_SOURCE=%s\n' "$(git rev-parse HEAD^)"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: app/backend/pom.xml
+      - name: "Package exact candidate without compiling or rerunning tests"
+        id: package
+        working-directory: app/backend
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          bash "$GITHUB_WORKSPACE/app/deploy/mcp-staging/ci_prepare_maven_3916.sh"
+          "$RUNNER_TEMP/apache-maven-3.9.16/bin/mvn" -B -Dstyle.color=never -Dmaven.test.skip=true package
+          test -f target/matrix-prp-backend-0.0.1-SNAPSHOT.jar
+      - name: "Create scoped CycloneDX dependency BOM from exact nested JARs"
+        id: inventory
+        working-directory: app/backend
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$RUNNER_TEMP/h2-upload-evidence"
+          python3 - 'target/matrix-prp-backend-0.0.1-SNAPSHOT.jar' "$RUNNER_TEMP/h2-upload-evidence" <<'PY'
+          import hashlib, io, json, sys, zipfile
+          from pathlib import Path
+          binary, out = map(Path, sys.argv[1:])
+          version="3.15.3"
+          src="b7695eb51a993721c12a7de07e4f6577da3be714"
+          license_url="https://github.com/haraldk/TwelveMonkeys/blob/twelvemonkeys-3.15.3/LICENSE.txt"
+          groups={
+              **{a:"com.twelvemonkeys.imageio" for a in ("imageio-webp","imageio-core","imageio-metadata")},
+              **{a:"com.twelvemonkeys.common" for a in ("common-lang","common-io","common-image")},
+          }
+          closure={
+              "imageio-webp":["imageio-core","imageio-metadata"],
+              "imageio-core":["common-lang","common-io","common-image"],
+              "imageio-metadata":["imageio-core"],
+              "common-image":["common-lang","common-io"],
+              "common-io":["common-lang"],"common-lang":[],
+          }
+          root_ref="matrix-prp-backend-"+src
+          coords={a:f"pkg:maven/{g}/{a}@{version}" for a,g in groups.items()}
+          hashes={}
+          components=[]
+          with zipfile.ZipFile(binary) as jar:
+              for a,g in sorted(groups.items()):
+                  prefix=f"BOOT-INF/lib/{a}-"
+                  hits=[name for name in jar.namelist() if name.startswith(prefix) and name.endswith(".jar")]
+                  assert hits==[f"{prefix}{version}.jar"], hits
+                  payload=jar.read(hits[0])
+                  with zipfile.ZipFile(io.BytesIO(payload)) as component:
+                      properties=component.read(f"META-INF/maven/{g}/{a}/pom.properties").decode("iso-8859-1")
+                      vals=dict(line.split("=",1) for line in properties.splitlines() if "=" in line and not line.startswith("#"))
+                      assert (vals["groupId"],vals["artifactId"],vals["version"])==(g,a,version)
+                  sha=hashlib.sha256(payload).hexdigest()
+                  hashes[a]=sha
+                  print(f"H2_EXACT_NESTED_JAR {g}:{a}:{version} SHA256={sha}")
+                  components.append({"type":"library","bom-ref":coords[a],"name":a,"group":g,"version":version,"purl":coords[a],
+                                     "licenses":[{"license":{"id":"BSD-3-Clause","url":"https://opensource.org/license/bsd-3-clause"}}],
+                                     "externalReferences":[{"type":"license","url":license_url}],"hashes":[{"alg":"SHA-256","content":sha}]})
+          exact_hash=hashlib.sha256(binary.read_bytes()).hexdigest()
+          expected={
+              "common-image":"702f6edcbc91046c8a41c15d3a35e19aa3196536507169654370e3467e48c481",
+              "common-io":"f5a164b4868ccef6baee5139d99b1b299fcc8f809dec882435b9a8fd61d473d3",
+              "common-lang":"24454ab8b23d8aaf54bb3a54e2187fdb5d96561905157852bdf75dddb730f426",
+              "imageio-core":"14d96b09384c48484b376127a0338f66875e94a67c99a3e94440a724bf1e0f09",
+              "imageio-metadata":"24cdb4d24b3711026a220fc1c20557c82933662967803faada7c021d7caf6ff5",
+              "imageio-webp":"70d8fe5daddcdebfc3f548014bc8bb00dfee10d082c303e77c0fd5b177cf50b2",
+          }
+          eq=sum(hashes[k]==v for k,v in expected.items())
+          print(f"H2_EXACT_BOOT_JAR_SHA256={exact_hash}")
+          print(f"H2_PRIOR_WEBP_RUNTIME_SHA256_MATCH={eq}/6")
+          doc={"bomFormat":"CycloneDX","specVersion":"1.5","version":1,
+               "metadata":{"component":{"bom-ref":root_ref,"type":"application","name":"matrix-prp-backend","version":src,
+                                       "hashes":[{"alg":"SHA-256","content":exact_hash}]},
+                           "properties":[{"name":"matrix-prp:evidence-scope","value":"TwelveMonkeys WebP runtime closure only, not full application SBOM"},
+                                         {"name":"matrix-prp:previous-runtime-crosscheck","value":f"{eq}/6 nested JAR hashes match run 49805993260"}]},
+               "components":components,
+               "dependencies":[{"ref":root_ref,"dependsOn":[coords["imageio-webp"]]}]+[
+                   {"ref":coords[a],"dependsOn":[coords[b] for b in ds]} for a,ds in closure.items()]}
+          (out/"webp-scope.cdx.json").write_text(json.dumps(doc,indent=2)+"\n",encoding="utf-8")
+          PY
+      - name: "Scan only the six public Maven coordinates through OSV"
+        id: osv
+        working-directory: app/backend
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          python3 - "$RUNNER_TEMP/h2-upload-evidence" <<'PY'
+          import datetime, json, sys, urllib.request
+          from pathlib import Path
+          out=Path(sys.argv[1])
+          bom=json.loads((out/"webp-scope.cdx.json").read_text())
+          coords=[(f'{c["group"]}:{c["name"]}',c["version"]) for c in bom["components"]]
+          endpoint="https://api.osv.dev/v1/querybatch"
+          # Only public Maven package names and version strings go to this endpoint.
+          queries={"queries":[{"package":{"ecosystem":"Maven","name":n},"version":v} for n,v in coords]}
+          req=urllib.request.Request(endpoint,json.dumps(queries).encode(),{"Content-Type":"application/json"},method="POST")
+          receipt={"source":endpoint,"checked_utc":datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                   "scope":"six public Maven GAVs only","packages":[]}
+          try:
+              with urllib.request.urlopen(req,timeout=30) as r:
+                  receipt["http_status"]=r.status
+                  assert r.status==200
+                  res=json.load(r)["results"]
+              assert isinstance(res,list) and len(res)==len(coords)
+              for (n,v), row in zip(coords,res):
+                  vulns=row.get("vulns",[])
+                  assert isinstance(vulns,list) and all(isinstance(x.get("id"),str) and x["id"] for x in vulns)
+                  ids=[x["id"] for x in vulns]
+                  receipt["packages"].append({"coordinate":n+":"+v,"matched_ids":ids})
+                  print(f"H2_OSV {n}:{v} matches={','.join(ids) if ids else 'NONE'}")
+              found=sum(len(row["matched_ids"]) for row in receipt["packages"])
+              receipt["status"]="COMPLETE_NO_MATCHES" if found==0 else "COMPLETE_WITH_MATCHES"
+              print(f"H2_OSV_RESULT={receipt['status']} scanned={len(coords)}")
+          except Exception as ex:
+              receipt["status"]="UNAVAILABLE_OR_INVALID_RESPONSE"
+              receipt["error_type"]=type(ex).__name__
+              if hasattr(ex,"code"): receipt["http_status"]=ex.code
+              print(f"H2_OSV_RESULT={receipt['status']} error={receipt['error_type']}")
+          finally:
+              (out/"webp-osv-receipt.json").write_text(json.dumps(receipt,indent=2)+"\n",encoding="utf-8")
+          if receipt["status"]=="UNAVAILABLE_OR_INVALID_RESPONSE": sys.exit(1)
+          PY
+      - name: Probe actual Tomcat multipart spill and Spring cleanup with an ordinary fixture
+        if: always() && steps.package.outcome == 'success'
+        shell: bash
+        working-directory: app/backend
+        run: |
+          set -Eeuo pipefail
+          scratch="$RUNNER_TEMP/h2-loopback"
+          mkdir -p "$scratch/classes" "$scratch/lib" "$RUNNER_TEMP/h2-upload-evidence"
+          binary="$PWD/target/matrix-prp-backend-0.0.1-SNAPSHOT.jar"
+          python3 - "$binary" "$scratch/lib" <<'PY'
+          import sys,zipfile
+          from pathlib import Path
+          target=Path(sys.argv[2])
+          with zipfile.ZipFile(sys.argv[1]) as f:
+              for name in f.namelist():
+                  if not name.startswith("BOOT-INF/lib/") or not name.endswith(".jar"): continue
+                  file=Path(name).name
+                  assert name=="BOOT-INF/lib/"+file
+                  (target/file).write_bytes(f.read(name))
+          PY
+          cat > "$scratch/IngressProbe.java" <<'JAVA'
+          package com.matrix.prp.wellness;
+          import java.io.*;
+          import java.net.*;
+          import java.net.http.*;
+          import java.nio.charset.StandardCharsets;
+          import java.nio.file.*;
+          import java.time.Duration;
+          import java.util.concurrent.Semaphore;
+          import java.util.concurrent.atomic.AtomicInteger;
+          import jakarta.servlet.*;
+          import jakarta.servlet.http.*;
+          import org.apache.catalina.startup.Tomcat;
+          import org.apache.tomcat.util.descriptor.web.FilterDef;
+          import org.apache.tomcat.util.descriptor.web.FilterMap;
+          import org.springframework.boot.autoconfigure.web.servlet.MultipartProperties;
+          import org.springframework.context.annotation.*;
+          import org.springframework.util.unit.DataSize;
+          import org.springframework.web.bind.annotation.*;
+          import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
+          import org.springframework.web.multipart.MultipartFile;
+          import org.springframework.web.multipart.support.StandardServletMultipartResolver;
+          import org.springframework.web.servlet.DispatcherServlet;
+          import org.springframework.web.servlet.config.annotation.EnableWebMvc;
+
+          public final class IngressProbe {
+              private static final AtomicInteger during = new AtomicInteger(-1);
+              private static final AtomicInteger after = new AtomicInteger(-1);
+              private static final AtomicInteger finished = new AtomicInteger(0);
+              private static byte[] photo;
+
+              private static void check(boolean cond, String label) {
+                  if (!cond) throw new IllegalStateException(label);
+              }
+              private static int files(ServletContext context) throws IOException {
+                  var dir=((File)context.getAttribute(ServletContext.TEMPDIR)).toPath();
+                  try (var paths=Files.list(dir)) {
+                      return (int)paths.filter(Files::isRegularFile)
+                              .filter(p -> p.getFileName().toString().startsWith("upload_")).count();
+                  }
+              }
+
+              @Configuration(proxyBeanMethods=false)
+              @EnableWebMvc
+              public static class Mvc {
+                  @Bean(name=DispatcherServlet.MULTIPART_RESOLVER_BEAN_NAME)
+                  StandardServletMultipartResolver multipart() { return new StandardServletMultipartResolver(); }
+                  @Bean public ProbeController fixtureController() { return new ProbeController(); }
+              }
+              @RestController
+              public static class ProbeController {
+                  @PostMapping(value={"/ok","/reject"}, consumes="multipart/form-data")
+                  public String consume(@RequestParam("image") MultipartFile image, HttpServletRequest req) throws Exception {
+                      check(image.getSize()==photo.length, "parsed source length");
+                      during.set(files(req.getServletContext()));
+                      boolean reject=req.getRequestURI().endsWith("/reject");
+                      int bytes=reject?photo.length-1:4096;
+                      var normalize=new WellnessImageNormalizer(
+                          new WellnessImageNormalizer.Limits(bytes,128,16384,100000),new Semaphore(1));
+                      byte[] encoded=normalize.normalize(image);
+                      check(!reject && encoded.length>0, "app layer rejected only intended request");
+                      return "normalized";
+                  }
+              }
+              public static void main(String[] args) throws Exception {
+                  photo=Files.readAllBytes(Path.of(args[0]));
+                  Path root=Path.of(args[1]).toAbsolutePath();
+                  Files.createDirectories(root.resolve("doc"));
+                  var properties=new MultipartProperties();
+                  check(properties.getFileSizeThreshold().toBytes()==0, "Boot default threshold is zero");
+                  check(properties.getLocation()==null || properties.getLocation().isBlank(),"Boot default temp location");
+                  System.out.println("MULTIPART_BOOT_DEFAULT_THRESHOLD_BYTES=0");
+                  // Deliberately low test-only servlet limits and a smaller test-only app limit.
+                  properties.setMaxFileSize(DataSize.ofKilobytes(4));
+                  properties.setMaxRequestSize(DataSize.ofKilobytes(6));
+                  var tomcat=new Tomcat();
+                  tomcat.setBaseDir(root.toString());
+                  tomcat.setPort(0);
+                  var connector=tomcat.getConnector();
+                  check(connector.setProperty("address","127.0.0.1"), "loopback bind accepted");
+                  var ctx=tomcat.addContext("",root.resolve("doc").toString());
+                  var spring=new AnnotationConfigWebApplicationContext();
+                  spring.register(Mvc.class);
+                  var servlet=Tomcat.addServlet(ctx,"h2",new DispatcherServlet(spring));
+                  servlet.setLoadOnStartup(1);
+                  servlet.setMultipartConfigElement(properties.createMultipartConfig());
+                  ctx.addServletMappingDecoded("/","h2");
+                  var def=new FilterDef();
+                  def.setFilterName("observe-cleanup");
+                  def.setFilter(new Filter() {
+                      @Override public void doFilter(ServletRequest req,ServletResponse res,FilterChain chain)
+                              throws IOException, ServletException {
+                          try { chain.doFilter(req,res); }
+                          finally { after.set(files(req.getServletContext())); finished.incrementAndGet(); }
+                      }
+                  });
+                  ctx.addFilterDef(def);
+                  var map=new FilterMap();
+                  map.setFilterName(def.getFilterName());
+                  map.addURLPattern("/*");
+                  ctx.addFilterMap(map);
+                  try {
+                      tomcat.start();
+                      Path tmp=((File)ctx.getServletContext().getAttribute(ServletContext.TEMPDIR)).toPath().toAbsolutePath();
+                      check(tmp.startsWith(root),"temp belongs only to isolated server");
+                      check(files(ctx.getServletContext())==0,"initial temp count");
+                      request(connector.getLocalPort(),"/ok",200);
+                      request(connector.getLocalPort(),"/reject",413);
+                      System.out.println("H2_MULTIPART_LOOPBACK_SPILL_AND_CLEANUP=PASS");
+                  } finally {
+                      tomcat.stop();
+                      tomcat.destroy();
+                  }
+              }
+              private static void request(int port,String path,int status) throws Exception {
+                  final String boundary="PRP-Evidence-Ordinary-PNG-20261216";
+                  var body=new ByteArrayOutputStream();
+                  body.write(("--"+boundary+"\r\nContent-Disposition: form-data; name=\"image\"; filename=\"plate.png\"\r\n"
+                         +"Content-Type: image/png\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+                  body.write(photo);
+                  body.write(("\r\n--"+boundary+"--\r\n").getBytes(StandardCharsets.UTF_8));
+                  int expected=finished.get()+1;
+                  var req=HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+path))
+                      .timeout(Duration.ofSeconds(10)).header("Content-Type","multipart/form-data; boundary="+boundary)
+                      .POST(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray())).build();
+                  var response=HttpClient.newHttpClient().send(req,HttpResponse.BodyHandlers.discarding());
+                  for(int i=0;i<80 && finished.get()<expected;i++) Thread.sleep(25);
+                  check(response.statusCode()==status,"HTTP status "+response.statusCode()+" != "+status);
+                  check(finished.get()==expected,"request returned to outer filter");
+                  check(during.get()>=1,"physical upload file was observable inside the controller");
+                  check(after.get()==0,"temporary parts cleaned after DispatcherServlet and before Tomcat recycle");
+                  System.out.println("H2_MULTIPART_"+status+"=PASS photo_bytes="+photo.length
+                    +" temp_during="+during.get()+" temp_after_dispatcher="+after.get());
+              }
+          }
+          JAVA
+          javac -cp "target/classes:$scratch/lib/*" -d "$scratch/classes" "$scratch/IngressProbe.java"
+          java -Djava.awt.headless=true -cp "$scratch/classes:target/classes:$scratch/lib/*" \
+            com.matrix.prp.wellness.IngressProbe "$PWD/src/test/resources/wellness/privacy/plate.png" "$scratch/tomcat" \
+            | tee "$RUNNER_TEMP/h2-upload-evidence/multipart-loopback.txt"
+      - name: Archive only scoped metadata evidence, never the JAR or images
+        if: always() && steps.inventory.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: h2-webp-and-multipart-evidence
+          path: ${{ runner.temp }}/h2-upload-evidence/
+          if-no-files-found: error
+          retention-days: 14
