@@ -63,7 +63,10 @@ def actor_tuple(actor):
 
 def timestamp(value):
     need(type(value) is str and re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", value))
-    return int(datetime.datetime.fromisoformat(value[:-1] + "+00:00").timestamp())
+    try:
+        return int(datetime.datetime.fromisoformat(value[:-1] + "+00:00").timestamp())
+    except (ValueError, OverflowError, OSError):
+        raise OutboxError("invalid receipt timestamp") from None
 
 
 def schema(con):
@@ -203,6 +206,10 @@ class ReceiptOutbox:
         # An exact independently fetched comment can settle an uncertain send.
         # Not found, mismatched, or missing ID never authorizes another POST.
         need(type(comment_id) is int and 0 < comment_id < 2**63)
+        # Reject ineligible reads locally. confirm() rechecks after network I/O.
+        state, previous = self.state(rid)
+        need(state in ("SENDING", "UNCERTAIN", "PUBLISHED"))
+        need(previous is None or previous == comment_id)
         comment = lookup(comment_id)
         need(type(comment) is dict and comment.get("id") == comment_id)
         return self.confirm(rid, comment)
