@@ -26,7 +26,10 @@ DDL = """CREATE TABLE receipts (id TEXT PRIMARY KEY, body TEXT NOT NULL,
  actor_type TEXT NOT NULL, staged INTEGER NOT NULL, attempted INTEGER,
  state TEXT NOT NULL CHECK(state IN ('READY','SENDING','UNCERTAIN','PUBLISHED','EXPIRED')),
  comment_id INTEGER UNIQUE)"""
-MAX_ROWS = 256
+# Terminal rows remain in the same table for replay checks and audit.
+# Bound new admissions separately from updates to previously accepted work.
+MAX_ROWS = 256  # active receipts
+MAX_STORE_BYTES = 16 * 1024 * 1024  # SQLite pages, excluding transient journal
 MAX_AGE = 240
 
 
@@ -141,9 +144,21 @@ class ReceiptOutbox:
             if row is not None:
                 need(row == (body, md, *actor))
             else:
-                need(con.execute("SELECT count(*) FROM receipts").fetchone()[0] < MAX_ROWS)
+                # BEGIN IMMEDIATE serializes reclamation, admission and claim.
+                now = int(self.clock())
+                active = "SELECT count(*) FROM receipts WHERE state NOT IN ('PUBLISHED','EXPIRED')"
+                if con.execute(active).fetchone()[0] >= MAX_ROWS:
+                    # Never expire an attempted send, even if its outcome is old.
+                    con.execute("UPDATE receipts SET state='EXPIRED' WHERE state='READY' "
+                                "AND attempted IS NULL AND staged<=?", (now - MAX_AGE,))
+                    need(con.execute(active).fetchone()[0] < MAX_ROWS)
                 con.execute("INSERT INTO receipts VALUES (?,?,?,?,?,?,?,NULL,'READY',NULL)",
-                            (rid, body, md, *actor, int(self.clock())))
+                            (rid, body, md, *actor, now))
+                # Include the pending insert. Roll back on overflow, never evict
+                # history or prevent confirmation of an already claimed receipt.
+                pages = con.execute("PRAGMA page_count").fetchone()[0]
+                size = con.execute("PRAGMA page_size").fetchone()[0]
+                need(pages * size <= MAX_STORE_BYTES)
         return rid
 
     def state(self, rid):
