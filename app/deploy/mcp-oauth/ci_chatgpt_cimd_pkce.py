@@ -7,6 +7,8 @@ CIMD metadata. Never obtains user tokens or prints login HTML, client state or
 untrusted response bodies. Fails closed if CIMD egress/policy is unverified.
 """
 import json
+from datetime import datetime, timezone
+import re
 import os
 import secrets
 import hashlib
@@ -290,17 +292,21 @@ def verify_persisted(token):
 
 
 
-def has_known_chatgpt_parser_blocker():
-    # Only inspect the throwaway container's logs and return a boolean.
-    # Never echo them: authorization requests could contain transient state.
+def chatgpt_parser_blocker(since):
+    # Only classify the current probe. Never emit container output or unknown fields.
     import subprocess
     result = subprocess.run(
-        ["docker", "logs", "prp-mcp-keycloak-ci"],
+        ["docker", "logs", "--since", since, "prp-mcp-keycloak-ci"],
         capture_output=True, timeout=8, check=False,
     )
-    return b'Unrecognized field "token_endpoint_auth_methods_supported"' in (
-        result.stdout + result.stderr
-    )
+    if result.returncode:
+        return None
+    fields = set(re.findall(rb'Unrecognized field "([^"]*)"', result.stdout + b"\n" + result.stderr))
+    if fields == {b"token_endpoint_auth_methods_supported"}:
+        return "token_endpoint_auth_methods_supported"
+    if fields == {b"client_ip_ranges_uri"}:
+        return "client_ip_ranges_uri"
+    return None
 
 
 def ensure_offline_access(token):
@@ -417,13 +423,16 @@ def main():
     # First prove the built-in parser behavior with the actual official
     # ChatGPT metadata URL. A known Keycloak 26.8 compatibility failure
     # is NOT reported as successful native CIMD.
+    since = datetime.now(timezone.utc).isoformat()
     try:
         require_pkce_result("S256")
     except RuntimeError as exc:
-        if (not str(exc).startswith("S256_AUTHORIZATION_NOT_ACCEPTED_")
-                or not has_known_chatgpt_parser_blocker()):
+        if not str(exc).startswith("S256_AUTHORIZATION_NOT_ACCEPTED_HTTP_400_"):
             raise
-        print("KNOWN BLOCKER: Keycloak 26.8 native CIMD rejects ChatGPT plural auth field.")
+        field = chatgpt_parser_blocker(since)
+        if not field:
+            raise
+        print("KNOWN BLOCKER: Keycloak 26.8 native CIMD rejects ChatGPT field " + field + ".")
         # A pre-registered, narrowly scoped exact client can be a valid
         # *alternative* to dynamic CIMD. Verify it independently rather than
         # rewriting a third-party metadata document or relaxing the parser.
