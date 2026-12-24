@@ -39,6 +39,19 @@ class ParserEvidence(unittest.TestCase):
                     probe.main()
                 prereg.assert_not_called()
 
+    def test_specific_http_error_takes_precedence_over_parser_log(self):
+        for category in ("INVALID_REDIRECT", "INVALID_SCOPE", "INVALID_TARGET",
+                         "METADATA_FETCH_FAILED", "CLIENT_NOT_FOUND", "PKCE_POLICY_REJECTED",
+                         "INVALID_CLIENT_METADATA", "UNCLASSIFIED_EXTRA"):
+            with self.subTest(category=category), \
+                    patch.multiple(probe, admin_token=lambda: None, configure=lambda _: None), \
+                    patch.object(probe, "auth_request", return_value=(400, None, "", category)), \
+                    patch.object(probe, "chatgpt_parser_blocker", return_value="client_ip_ranges_uri") as logs, \
+                    patch.object(probe, "ensure_offline_access", side_effect=AssertionError("unexpected fallback")):
+                with self.assertRaisesRegex(RuntimeError, "^S256_AUTHORIZATION_NOT_ACCEPTED_HTTP_400_" + category + "$"):
+                    probe.main()
+                logs.assert_not_called()
+
     def test_prereg_still_checks_full_scope_and_pkce(self):
         error = RuntimeError("S256_AUTHORIZATION_NOT_ACCEPTED_HTTP_400_UNCLASSIFIED")
         with patch.multiple(probe, admin_token=lambda: None, configure=lambda _: None,

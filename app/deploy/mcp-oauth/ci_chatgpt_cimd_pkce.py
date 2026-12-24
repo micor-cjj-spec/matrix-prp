@@ -427,7 +427,8 @@ def main():
     try:
         require_pkce_result("S256")
     except RuntimeError as exc:
-        if not str(exc).startswith("S256_AUTHORIZATION_NOT_ACCEPTED_HTTP_400_"):
+        # A known log marker must never override a specific HTTP diagnostic.
+        if str(exc) != "S256_AUTHORIZATION_NOT_ACCEPTED_HTTP_400_UNCLASSIFIED":
             raise
         field = chatgpt_parser_blocker(since)
         if not field:
