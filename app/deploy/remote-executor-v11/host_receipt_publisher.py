@@ -2,6 +2,7 @@
 import datetime
 import http.client
 import json
+import math
 import re
 import ssl
 from urllib.parse import urlencode
@@ -13,6 +14,13 @@ ROOT = "/repos/micor-cjj-spec/matrix-prp/issues"
 POST_PATH = ROOT + "/506/comments"
 MAX_RESPONSE = 262144
 MAX_DISCOVERY_RESPONSE = 1048576
+
+
+def _finite_number(value):
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("non-finite response number")
+    return number
 
 
 def _pairs(pairs):
@@ -56,7 +64,8 @@ class ReceiptPublisher:
                 data = response.read(limit + 1)
                 if not data or len(data) > limit:
                     raise ValueError("invalid response size")
-                result = json.loads(data.decode("utf-8"), object_pairs_hook=_pairs)
+                result = json.loads(data.decode("utf-8"), object_pairs_hook=_pairs,
+                                    parse_constant=_finite_number, parse_float=_finite_number)
                 if discovery:
                     if type(result) is not list or len(result) >= 10 or not all(type(c) is dict for c in result):
                         raise ValueError("incomplete or invalid discovery page")

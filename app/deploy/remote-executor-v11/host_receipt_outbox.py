@@ -83,16 +83,55 @@ class ReceiptOutbox:
     def __init__(self, path, clock=time.time):
         self.path = Path(path)
         self.clock = clock
+        journal = Path(str(self.path) + "-journal")
+        if os.path.lexists(journal):
+            self._recover(journal)
         self._private()
         with self._connect(readonly=True) as con:
             schema(con)
 
-    def _private(self, exists=True):
+    def _recover(self, journal):
+        # Startup only. SQLite owns rollback and cleanup. Never unlink a journal.
+        self._private(recovering=True)
+        info = journal.lstat()
+        need(stat.S_ISREG(info.st_mode) and info.st_uid == os.geteuid() and
+             info.st_nlink == 1 and stat.S_IMODE(info.st_mode) == 0o600)
+        fd = os.open(journal, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            need(os.path.samestat(info, os.fstat(fd)))
+            header = os.read(fd, 28)
+            # DELETE mode: unsynced prefix or SQLite rollback journal magic.
+            need(len(header) == 28 and header[:8] in
+                 (bytes(8), bytes.fromhex("d9d505f920a163d7")))
+            sector = int.from_bytes(header[20:24], "big")
+            page = int.from_bytes(header[24:28], "big")
+            need(all(512 <= n <= 65536 and n & (n - 1) == 0 for n in (sector, page)))
+            need(info.st_size >= sector)
+        finally:
+            os.close(fd)
+        try:
+            with contextlib.closing(sqlite3.connect(self.path.as_uri() + "?mode=rw",
+                                                    uri=True, timeout=0)) as con, con:
+                con.execute("PRAGMA trusted_schema=OFF")
+                con.execute("PRAGMA synchronous=FULL")
+                con.execute("BEGIN EXCLUSIVE")
+                need(con.execute("PRAGMA journal_mode").fetchone() == ("delete",))
+                schema(con)
+                need(con.execute("PRAGMA integrity_check").fetchall() == [("ok",)])
+                # A pre-sync crash can leave a cold journal. A same-value header
+                # write lets SQLite retire it under lock without changing rows.
+                if os.path.lexists(journal):
+                    need(con.execute("PRAGMA user_version").fetchone() == (0,))
+                    con.execute("PRAGMA user_version=0")
+        except sqlite3.Error:
+            raise OutboxError("receipt store recovery unavailable") from None
+
+    def _private(self, exists=True, *, recovering=False):
         need(self.path.is_absolute() and self.path.name == "receipt-outbox.sqlite")
         parent = self.path.parent.lstat()
         need(stat.S_ISDIR(parent.st_mode) and parent.st_uid == os.geteuid() and
              stat.S_IMODE(parent.st_mode) == 0o700 and self.path.parent.resolve() == self.path.parent)
-        for suffix in ("-wal", "-shm", "-journal"):
+        for suffix in (("-wal", "-shm") if recovering else ("-wal", "-shm", "-journal")):
             need(not os.path.lexists(str(self.path) + suffix))
         if exists:
             info = self.path.lstat()
