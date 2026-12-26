@@ -104,3 +104,15 @@ os._exit(47)
         with self.assertRaises(FileNotFoundError):
             review(missing, self.path)
         self.assertFalse(missing.exists())
+
+    def test_repeated_wal_snapshot_review_preserves_directory(self):
+        for path in (self.requests, self.path):
+            with closing(sqlite3.connect(path)) as db:
+                self.assertEqual(db.execute("PRAGMA journal_mode=WAL").fetchone(), ("wal",))
+                db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        directory = self.path.parent
+        before = set(directory.iterdir())
+        self.assertEqual(before, {self.requests, self.path})
+        for _ in range(2):
+            self.check("READY")
+            self.assertEqual(set(directory.iterdir()), before)

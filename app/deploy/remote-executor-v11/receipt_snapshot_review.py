@@ -14,7 +14,9 @@ def _rows(path, table, columns):
     p = Path(path).resolve(strict=True)
     if not p.is_file() or any(Path(str(p) + s).exists() for s in ("-wal", "-journal", "-shm")):
         raise ValueError("standalone offline SQLite copy required")
-    with closing(sqlite3.connect(p.as_uri() + "?mode=ro", uri=True)) as db:
+    # Only frozen, standalone snapshots are supported. Read-only WAL opens
+    # otherwise create shared-memory and log files alongside the input.
+    with closing(sqlite3.connect(p.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
         db.execute("PRAGMA query_only=ON")
         db.execute("PRAGMA trusted_schema=OFF")
         db.execute("BEGIN")
