@@ -79,6 +79,43 @@ def schema(con):
                   ("table", "receipts", "receipts", DDL)])
 
 
+def check_startup(con):
+    # Recheck even if an earlier SQLite recovery consumed the journal before
+    # detecting corruption. Never assume a missing sidecar proves health.
+    need(con.execute("PRAGMA integrity_check").fetchall() == [("ok",)])
+    need(con.execute("""
+        SELECT 1 FROM receipts
+        WHERE (state IN ('READY', 'EXPIRED')) != (attempted IS NULL)
+           OR (state = 'PUBLISHED') != (comment_id IS NOT NULL)
+        LIMIT 1
+    """).fetchone() is None)
+
+
+def check_journal_extents(fd, size):
+    # Validate declared lengths only. SQLite owns page validation and rollback.
+    offset = 0
+    geometry = None
+    while True:
+        header = os.pread(fd, 28, offset)
+        need(len(header) == 28)
+        sector = int.from_bytes(header[20:24], "big")
+        page = int.from_bytes(header[24:28], "big")
+        need(all(512 <= n <= 65536 and n & (n - 1) == 0 for n in (sector, page)))
+        need(geometry is None or geometry == (sector, page))
+        geometry = (sector, page)
+        need(offset + sector <= size)
+        if header[:12] == bytes(12):
+            return  # unsynced tail
+        need(header[:8] == bytes.fromhex("d9d505f920a163d7"))
+        count = int.from_bytes(header[8:12], "big")
+        need(0 < count < 0xffffffff)
+        end = offset + sector + count * (page + 8)
+        need(end <= size)
+        offset = (end + sector - 1) // sector * sector
+        if offset >= size:
+            return
+
+
 class ReceiptOutbox:
     def __init__(self, path, clock=time.time):
         self.path = Path(path)
@@ -88,7 +125,7 @@ class ReceiptOutbox:
             self._recover(journal)
         self._private()
         with self._connect(readonly=True) as con:
-            schema(con)
+            check_startup(con)
 
     def _recover(self, journal):
         # Startup only. SQLite owns rollback and cleanup. Never unlink a journal.
@@ -99,14 +136,7 @@ class ReceiptOutbox:
         fd = os.open(journal, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         try:
             need(os.path.samestat(info, os.fstat(fd)))
-            header = os.read(fd, 28)
-            # DELETE mode: unsynced prefix or SQLite rollback journal magic.
-            need(len(header) == 28 and header[:8] in
-                 (bytes(8), bytes.fromhex("d9d505f920a163d7")))
-            sector = int.from_bytes(header[20:24], "big")
-            page = int.from_bytes(header[24:28], "big")
-            need(all(512 <= n <= 65536 and n & (n - 1) == 0 for n in (sector, page)))
-            need(info.st_size >= sector)
+            check_journal_extents(fd, info.st_size)
         finally:
             os.close(fd)
         try:
@@ -117,7 +147,7 @@ class ReceiptOutbox:
                 con.execute("BEGIN EXCLUSIVE")
                 need(con.execute("PRAGMA journal_mode").fetchone() == ("delete",))
                 schema(con)
-                need(con.execute("PRAGMA integrity_check").fetchall() == [("ok",)])
+                check_startup(con)
                 # A pre-sync crash can leave a cold journal. A same-value header
                 # write lets SQLite retire it under lock without changing rows.
                 if os.path.lexists(journal):

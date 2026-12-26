@@ -87,6 +87,37 @@ class Restart(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM receipts").fetchone(), (1,))
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
 
+    def test_truncated_sync_record_stays_blocked(self):
+        journal = self.crash("spill")
+        data = journal.read_bytes()
+        sector = int.from_bytes(data[20:24], "big")
+        page = int.from_bytes(data[24:28], "big")
+        count = int.from_bytes(data[8:12], "big")
+        end = sector + count * (page + 8)
+        cuts = [sector, end - 1]
+        offset = (end + sector - 1) // sector * sector
+        if data[offset:offset + 8] == data[:8]:
+            cuts.append(offset + sector)
+        original = self.path.read_bytes()
+        for cut in cuts:
+            with self.subTest(cut=cut):
+                journal.write_bytes(data[:cut])
+                for _ in range(2):
+                    with self.assertRaises(OutboxError):
+                        self.reopen()
+                self.assertTrue(journal.exists())
+                self.assertEqual(journal.read_bytes(), data[:cut])
+                self.assertEqual(self.path.read_bytes(), original)
+        journal.write_bytes(data)
+        self.assertEqual(self.reopen().state(RID), ("READY", None))
+
+    def test_no_journal_inconsistent_state_stays_blocked(self):
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE receipts SET state='SENDING' WHERE id=?", (RID,))
+        for _ in range(2):
+            with self.assertRaises(OutboxError):
+                self.reopen()
+
     def test_live_writer_stays_in_control(self):
         with sqlite3.connect(self.path) as db:
             db.execute("BEGIN IMMEDIATE")
