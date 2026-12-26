@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 import subprocess
 import sys
 from unittest.mock import Mock
@@ -83,7 +84,7 @@ class Restart(unittest.TestCase):
     def test_spilled_pages_rolled_back(self):
         self.crash("spill")
         self.assertEqual(self.reopen().state(RID), ("READY", None))
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             self.assertEqual(db.execute("SELECT count(*) FROM receipts").fetchone(), (1,))
             self.assertEqual(db.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
 
@@ -112,14 +113,14 @@ class Restart(unittest.TestCase):
         self.assertEqual(self.reopen().state(RID), ("READY", None))
 
     def test_no_journal_inconsistent_state_stays_blocked(self):
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("UPDATE receipts SET state='SENDING' WHERE id=?", (RID,))
         for _ in range(2):
             with self.assertRaises(OutboxError):
                 self.reopen()
 
     def test_live_writer_stays_in_control(self):
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("UPDATE receipts SET state='SENDING' WHERE id=?", (RID,))
             with self.assertRaises(OutboxError):
@@ -129,7 +130,7 @@ class Restart(unittest.TestCase):
         self.assertEqual(self.reopen().state(RID), ("READY", None))
 
     def test_recovery_refuses_schema_drift(self):
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("CREATE TABLE unexpected (id INTEGER)")
         child = "import os,sqlite3,sys; db=sqlite3.connect(sys.argv[1]); db.execute('UPDATE receipts SET staged=0'); os._exit(34)"
         result = subprocess.run([sys.executable, "-B", "-c", child, str(self.path)], timeout=15)
