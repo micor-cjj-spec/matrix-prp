@@ -1,5 +1,6 @@
 import datetime
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
@@ -80,7 +81,7 @@ class OutboxTests(unittest.TestCase):
         self.assertEqual(self.box.state(RID), ("EXPIRED", None))
 
     def test_schema_drift(self):
-        with sqlite3.connect(self.path) as con:
+        with closing(sqlite3.connect(self.path)) as con, con:
             con.execute("CREATE TABLE extra (id INTEGER)")
         with self.assertRaises(OutboxError):
             ReceiptOutbox(self.path, self.clock)
