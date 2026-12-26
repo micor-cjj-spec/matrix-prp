@@ -34,6 +34,10 @@ def _rows(path, table, columns):
 
 def review(request_copy, receipt_copy):
     requests = _rows(request_copy, "host_requests", "id,action")
+    return _review(requests, receipt_copy)
+
+
+def _review(requests, receipt_copy):
     receipts = _rows(receipt_copy, "receipts", "id,state,attempted,comment_id")
     report = {}
     for rid in sorted(requests.keys() | receipts.keys()):
@@ -55,3 +59,34 @@ def review(request_copy, receipt_copy):
         else:
             report[rid] = state
     return report
+
+
+_JOB_STATES = frozenset({
+    "QUEUED", "RUNNING", "CANCEL_REQUESTED", "SUCCEEDED", "FAILED",
+    "TIMED_OUT", "CANCELLED", "EXPIRED", "RECONCILE_REQUIRED",
+})
+
+
+def review_gaps(request_copy, receipt_copy):
+    """Map missing request IDs to (action, job state at snapshot cutoff).
+
+    Requires a complete request ledger including admitted_jobs. A job may
+    be shared by several requests. Its state cannot establish the outcome
+    of any individual request, even when that state is terminal.
+    """
+    requests = _rows(request_copy, "host_requests", "id,action,job_id")
+    report = _review(requests, receipt_copy)
+    jobs = _rows(request_copy, "admitted_jobs", "id,state")
+    gaps = {}
+    for rid, category in report.items():
+        if category != "missing_receipt":
+            continue
+        action, jid = requests[rid]
+        if type(jid) is not str or str(UUID(jid)) != jid:
+            raise ValueError("invalid job ID")
+        state = "NO_JOB_RECORD"
+        if jid in jobs:
+            raw, = jobs[jid]
+            state = raw if raw in _JOB_STATES else "UNKNOWN_STATE"
+        gaps[rid] = (action, state)
+    return gaps

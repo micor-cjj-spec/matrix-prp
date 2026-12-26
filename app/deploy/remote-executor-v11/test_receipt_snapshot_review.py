@@ -11,9 +11,11 @@ import unittest
 from host_receipt_outbox import OutboxError, ReceiptOutbox
 import test_host_receipt_outbox as fixtures
 from test_host_receipt_outbox import RID
-from receipt_snapshot_review import review
+from receipt_snapshot_review import review, review_gaps
 
 ROOT = Path(__file__).resolve().parent
+GAP = "00000000-0000-4000-8000-000000000001"
+JOB = "00000000-0000-4000-8000-000000000002"
 
 
 class ReviewTests(unittest.TestCase):
@@ -116,3 +118,46 @@ os._exit(47)
         for _ in range(2):
             self.check("READY")
             self.assertEqual(set(directory.iterdir()), before)
+
+    def add_gap(self, jid, state=None):
+        tree = ast.parse((ROOT / "task_grant.py").read_text())
+        ddl, = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant)
+                and isinstance(n.value, str) and n.value.startswith("CREATE TABLE IF NOT EXISTS admitted_jobs ")]
+        with closing(sqlite3.connect(self.requests)) as db, db:
+            db.execute(ddl)
+            db.execute("UPDATE host_requests SET job_id=?", (jid,))
+            db.execute("INSERT INTO host_requests VALUES (?,?,?,?,?,?,?)",
+                       (GAP, "other", 22, jid, "status", "fixture", self.now))
+            if state is not None:
+                db.execute("INSERT INTO admitted_jobs VALUES (?,?,?,?,?,?,?,?)",
+                           (jid, b"binding", b"job", b"grant", state, None, b"private", self.now))
+
+    def test_gap_without_job(self):
+        self.add_gap(JOB)
+        self.assertEqual(review_gaps(self.requests, self.path), {GAP: ("status", "NO_JOB_RECORD")})
+
+    def test_multiple_gaps_share_job(self):
+        self.add_gap(JOB, "RECONCILE_REQUIRED")
+        other = "00000000-0000-4000-8000-000000000003"
+        with closing(sqlite3.connect(self.requests)) as db, db:
+            db.execute("INSERT INTO host_requests VALUES (?,?,?,?,?,?,?)",
+                       (other, "third", 23, JOB, "cancel", "fixture", self.now))
+        paths = (self.requests, self.path)
+        before = [p.read_bytes() for p in paths]
+        self.assertEqual(review_gaps(*paths), {
+            GAP: ("status", "RECONCILE_REQUIRED"), other: ("cancel", "RECONCILE_REQUIRED")})
+        self.assertEqual(before, [p.read_bytes() for p in paths])
+        self.assertEqual(review(*paths)[RID], "READY")
+
+    def test_gap_unknown_state_redacted(self):
+        self.add_gap(JOB, "private text")
+        self.assertEqual(review_gaps(self.requests, self.path), {GAP: ("status", "UNKNOWN_STATE")})
+
+    def test_gap_bad_job_id(self):
+        self.add_gap("invalid")
+        with self.assertRaises(ValueError):
+            review_gaps(self.requests, self.path)
+
+    def test_gap_missing_job_table(self):
+        with self.assertRaises(ValueError):
+            review_gaps(self.requests, self.path)
