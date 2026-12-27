@@ -204,6 +204,18 @@ class ReceiptOutbox:
                 schema(con)
             yield con
 
+    def check_ready(self):
+        """Reject a known full or unavailable store before pilot admission.
+
+        This is a preflight only. Stage rechecks capacity under its write lock.
+        """
+        with self._connect(readonly=True) as con:
+            active, = con.execute(
+                "SELECT count(*) FROM receipts WHERE state IN ('SENDING', 'UNCERTAIN') "
+                "OR (state='READY' AND staged>?)", (int(self.clock()) - MAX_AGE,)
+            ).fetchone()
+            need(active < MAX_ROWS)
+
     def stage(self, body, publisher):
         rid = receipt_id(body)
         actor = actor_tuple(publisher)
@@ -236,13 +248,16 @@ class ReceiptOutbox:
             need(row is not None)
             return row
 
-    def claim(self, rid):
+    def claim(self, rid, *, expected_publisher=None):
         # The claim commits before any external publication. A crashed SENDING
         # claim is never re-sent, even if no remote comment can be located.
         with self._connect() as con:
-            row = con.execute("SELECT body,digest,staged,state FROM receipts WHERE id=?", (rid,)).fetchone()
+            row = con.execute("SELECT body,digest,staged,state,actor_id,actor_login,actor_type "
+                              "FROM receipts WHERE id=?", (rid,)).fetchone()
             need(row is not None and row[3] == "READY")
-            body, md, staged, _ = row
+            if expected_publisher is not None:
+                need(row[4:] == actor_tuple(expected_publisher))
+            body, md, staged = row[:3]
             need(receipt_id(body) == rid and hashlib.sha256(body.encode("ascii")).hexdigest() == md)
             now = int(self.clock())
             if not staged <= now < staged + MAX_AGE:
@@ -274,10 +289,10 @@ class ReceiptOutbox:
             con.execute("UPDATE receipts SET state='PUBLISHED',comment_id=? WHERE id=?", (comment["id"], rid))
         return comment["id"]
 
-    def publish_once(self, rid, post):
+    def publish_once(self, rid, post, *, expected_publisher=None):
         # The separately reviewed adapter owns the fixed URL and credentials.
         # It must return authentic 201 metadata or raise. No retry is permitted.
-        body = self.claim(rid)
+        body = self.claim(rid, expected_publisher=expected_publisher)
         if body is None:
             return None
         try:
