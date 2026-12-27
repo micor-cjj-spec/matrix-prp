@@ -1,0 +1,44 @@
+name: PRP 506 staging receipt only
+on:
+  workflow_dispatch:
+    inputs:
+      receipt:
+        description: Exact encrypted read-only receipt from the approved staging outbox
+        required: true
+        type: string
+
+permissions: {}
+concurrency:
+  group: prp-506-uat-receipt
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'micor-cjj-spec/matrix-prp' &&
+      github.ref == 'refs/heads/main' &&
+      github.ref_protected &&
+      github.actor_id == '123868412' &&
+      github.actor == 'micor-cjj-spec' &&
+      github.triggering_actor == 'micor-cjj-spec' &&
+      github.run_attempt == '1' &&
+      vars.PRP_REX_V11_ENABLED == 'false' &&
+      vars.PRP_506_RECEIPT_APPROVAL != ''
+    runs-on: ubuntu-latest
+    environment: remote-executor-v11-staging
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify one staging receipt and confirm the bot comment
+        env:
+          PRP_REX_V11_ENABLED: ${{ vars.PRP_REX_V11_ENABLED }}
+          PRP_506_RECEIPT_APPROVAL: ${{ vars.PRP_506_RECEIPT_APPROVAL }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -E -s -B app/deploy/remote-executor-v11/uat_receipt_bot.py
