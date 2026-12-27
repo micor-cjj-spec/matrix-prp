@@ -81,12 +81,18 @@ class GuardedStore:
 
 
 def process_event(raw, clock=time.time):
+    return _accept_event(raw, clock)
+
+
+def _accept_event(raw, clock, restrict=None):
     require(admission_enabled(clock), "admission closed")
     require(type(raw) is bytes and 0 < len(raw) <= MAX_EVENT, "invalid event size")
     event = parse(raw, limit=MAX_EVENT)
     require(type(event) is dict, "invalid event")
     recipient, recipient_key, signer, signer_key, approver = identities()
     store = GuardedStore(request_store(), clock)
+    if restrict is not None:
+        store = restrict(store)
     return accept(event, REPOSITORY, "refs/heads/main", store,
                   recipient, recipient_key, signer, signer_key, approver,
                   fetch_owner_approval, clock)
