@@ -25,17 +25,26 @@ acquisition, read-only staging and the persistent outbox. Nine existing
 dependencies include the ingress revision with the restricted admission hook.
 The archive has fixed file ordering, timestamps and read-only file modes.
 
-Existing dependencies include broader host operations and legacy worker
-code. File selection and read-only file modes do not enforce operation scope.
-The archive has no ZIP entrypoint. Keep it offline and never expose these
+The archive has no ZIP entrypoint. Four imported modules retain individual
+entrypoints (`bridge`, `executor`, `host_controller`, `host_ingress`). The broader
+host policy includes service and record operations. The pilot guard applies
+only on the restricted receipt path. Neither the ZIP nor its file modes
+confine code at runtime. Keep it offline and never expose these
 modules to SSH, a listener or a privileged runner. Do not overlay an existing
 installation or run module entrypoints. The 17-file installer is unchanged.
 
 Fixtures, publisher, workflow, service units, scheduler, secrets, approvals
 and state are outside the inventory. The isolated import test starts a fresh
-interpreter with only the archive and standard library. It simulates a closed
-admission decision and checks that no identity, task store or receipt is used.
-This does not establish live readiness, actual host lease state or delivery.
+interpreter with only the archive and standard library. It uses the packaged
+admission check with synthetic file inputs for an active legacy gate and
+missing, malformed, expired or future leases. Each case must stop before
+identity lookup, task store access, owner lookup or outbox use.
+
+The test records selected Python audit events for file opens, database
+connections, networking and process creation, including attempts whose
+exceptions are caught. This is regression coverage only. It cannot establish
+OS isolation, live lease state or delivery. A separate process checks
+exclusive outbox initialization in a disposable directory.
 
 A change to a pinned file requires reviewing its diff and dependencies before
 updating the affected pin. The offline contract deliberately fails on drift.

@@ -16,17 +16,30 @@ import zipfile
 import closed_uat_bundle as bundle
 
 
-# The child only sees the archive and standard library, never the checkout.
+# Check import origins and selected Python audit events in a clean process.
+# This is a regression check, not an operating-system sandbox.
 SMOKE = """
 import importlib, pathlib, sys
-from unittest.mock import patch
+from unittest.mock import create_autospec, patch
+
+archive = sys.argv[1]
+stdlib = tuple(pathlib.Path(folder) for folder in sys.path)
+denied = []
 
 def offline(event, args):
-    if event in ('socket.connect', 'socket.getaddrinfo', 'subprocess.Popen', 'os.system'):
-        raise AssertionError(event)
+    if event == 'open':
+        path, mode, _ = args
+        if isinstance(path, str) and mode in ('r', 'rb'):
+            source = pathlib.Path(path)
+            if path == archive or ('..' not in source.parts and any(p in source.parents for p in stdlib)):
+                return
+    elif not (event.startswith('socket.') or event in (
+            'sqlite3.connect', 'subprocess.Popen', 'os.system', 'os.exec', 'os.posix_spawn')):
+        return
+    denied.append(event)
+    raise AssertionError(event)
 
 sys.addaudithook(offline)
-archive = sys.argv[1]
 sys.path.insert(0, archive)
 import host_event_source
 import host_readonly_receipts as pilot
@@ -39,20 +52,52 @@ for filename in sys.argv[2:]:
     assert pathlib.Path(module.__file__) == pathlib.Path(archive) / filename
 
 actor = dict(id=12345, login='test-publisher[bot]', type='Bot')
-box = outbox.ReceiptOutbox.initialize(pathlib.Path.cwd() / 'receipt-outbox.sqlite')
-with patch.object(host_ingress, 'admission_enabled', return_value=False), \\
-        patch.object(host_ingress, 'identities') as keys, \\
-        patch.object(host_ingress, 'request_store') as store, \\
-        patch.object(box, 'stage') as stage:
+box = create_autospec(outbox.ReceiptOutbox, instance=True)
+# Supply only the host file inputs. Exercise admission_enabled and lease_valid
+# from the archive, including an expiry exactly on the boundary.
+for legacy, lease in (
+    (True, b'{}'),
+    (False, FileNotFoundError()),
+    (False, b'{'),
+    (False, b'{"version":1,"issuedAt":100,"expiresAt":150}'),
+    (False, b'{"version":1,"issuedAt":151,"expiresAt":200}'),
+):
+    with (patch.object(host_ingress.os.path, 'lexists', return_value=legacy) as gate,
+          patch.object(host_ingress, 'read_private', side_effect=[lease]) as read,
+          patch.object(host_ingress, 'identities') as keys,
+          patch.object(host_ingress, 'request_store') as store,
+          patch.object(host_ingress, 'fetch_owner_approval') as lookup):
+        try:
+            pilot.stage_readonly_event(b'{}', box, actor, clock=lambda: 150)
+        except InvalidJob as exc:
+            assert str(exc) == 'admission closed'
+        else:
+            raise AssertionError('closed admission accepted input')
+        gate.assert_called_once_with('/etc/matrix-prp-chat-shell/execution.enabled')
+        if legacy:
+            read.assert_not_called()
+        else:
+            read.assert_called_once_with(host_ingress.LEASE, 0o600, 1024)
+        keys.assert_not_called()
+        store.assert_not_called()
+        lookup.assert_not_called()
+        assert not box.mock_calls
+assert not denied, denied
+
+# Exercise the hook itself with synthetic audit events and no real I/O.
+for event, args in (
+    ('open', ('outside.txt', 'r', 0)),
+    ('open', (archive, 'w', 1)),
+    ('sqlite3.connect', (':memory:',)),
+    ('socket.connect', ()),
+    ('subprocess.Popen', ()),
+):
     try:
-        pilot.stage_readonly_event(b'{}', box, actor)
-    except InvalidJob as exc:
-        assert str(exc) == 'admission closed'
+        sys.audit(event, *args)
+    except AssertionError:
+        assert denied.pop() == event
     else:
-        raise AssertionError('closed admission accepted input')
-    keys.assert_not_called()
-    store.assert_not_called()
-    stage.assert_not_called()
+        raise AssertionError('audit check inactive')
 """
 
 
@@ -136,5 +181,29 @@ class ClosedBundleTests(unittest.TestCase):
     def test_zip_imports_and_closed_admission_without_checkout(self):
         self.invoke("--write", self.path)
         subprocess.run([sys.executable, "-ISB", "-c", SMOKE, str(self.path), *bundle.SOURCES],
+                       cwd=self.root, env={"LANG": "C", "PATH": "/usr/bin:/bin"},
+                       check=True, timeout=20)
+        self.assertEqual(list(self.root.iterdir()), [self.path])
+
+    def test_zip_outbox_setup_is_separate_and_exclusive(self):
+        self.invoke("--write", self.path)
+        script = """
+import pathlib, stat, sys
+sys.path.insert(0, sys.argv[1])
+from host_receipt_outbox import ReceiptOutbox
+
+path = pathlib.Path.cwd() / 'receipt-outbox.sqlite'
+ReceiptOutbox.initialize(path)
+assert stat.S_IMODE(path.stat().st_mode) == 0o600
+before = path.read_bytes()
+try:
+    ReceiptOutbox.initialize(path)
+except FileExistsError:
+    pass
+else:
+    raise AssertionError('existing outbox replaced')
+assert before and path.read_bytes() == before
+"""
+        subprocess.run([sys.executable, "-ISB", "-c", script, str(self.path)],
                        cwd=self.root, env={"LANG": "C", "PATH": "/usr/bin:/bin"},
                        check=True, timeout=20)
