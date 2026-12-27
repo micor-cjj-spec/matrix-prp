@@ -8,6 +8,8 @@ The proposed manual workflow publishes one preapproved encrypted receipt for the
 
 The staging controller remains responsible for a single durable claim on the real host outbox, including the publisher pin. A reviewed operator must obtain the exact encrypted body from that claim and bind it to a separate per-run approval. Never use a raw command, personal data, credential, plaintext result or private key. Treat the event data and public comment as permanently observable.
 
+The host library exposes `claim_with_metadata(request_id, expected_publisher=...)` for this handoff. It checks the local publisher pin, validates the stored digest and commits the same single-use claim as `claim()`. Use its `body` as the workflow input, `digest` for `receiptSha256` and `staged` for `stagedAt`. Queue delay consumes the original approval window. An expired claim returns no data. A crash after claiming requires read-only reconciliation. This library call does not create approvals, invoke Actions or install a controller.
+
 The only input is the complete encrypted receipt string, without a trailing newline. The repository variable PRP_506_RECEIPT_APPROVAL must be absent outside an approved window. It is a strict JSON object with these fields:
 
 | Field | Required value |
