@@ -5,6 +5,7 @@ The trusted caller supplies a private, independently provisioned outbox and
 a local publisher pin. Neither may come from the submitted event.
 """
 import hashlib
+import sqlite3
 import time
 
 import host_ingress
@@ -48,7 +49,12 @@ class _ReadOnlyStore:
                     and req["job"].get("manifest") == _MANIFEST,
                     "unexpected read-only manifest")
         self.box.check_ready()
-        result = self.guarded.apply(req, comment_id, approver, clock)
+        try:
+            result = self.guarded.apply(req, comment_id, approver, clock)
+        except (sqlite3.Error, OSError):
+            # Reservation, job admission and status read use separate transactions.
+            # A storage error cannot tell the caller which commits succeeded.
+            raise PendingReceipt(req["requestId"]) from None
         self.request_id = req["requestId"]
         return result
 
@@ -70,8 +76,8 @@ def stage_readonly_event(raw, box, publisher, clock=time.time):
         if receipt_id(body) != rid or box.stage(body, pin) != rid:
             raise OutboxError("unexpected receipt identity")
     except Exception:
-        # Only classify errors after a completed store action. Earlier
-        # failures can still consume a request; they never authorize replay.
+        # Preserve preflight errors, denials and uncertain store outcomes.
+        # Once apply returns, signing or staging errors also need reconciliation.
         if guard.request_id is None:
             raise
         raise PendingReceipt(guard.request_id) from None

@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 import hashlib
 from pathlib import Path
+import sqlite3
 import unittest
 from unittest.mock import Mock, patch
 
@@ -178,3 +179,47 @@ class PilotTests(unittest.TestCase):
         self.assertEqual(self.publish(query, 44)["state"], "QUEUED")
         self.assertEqual(review(self.ledger, self.path),
                          {req["requestId"]: "missing_receipt", query["requestId"]: "PUBLISHED"})
+
+    def test_over_budget_before_admission_leaves_no_request(self):
+        req = self.fx.request()
+        with patch("host_receipt_outbox.MAX_STORE_BYTES", self.path.stat().st_size - 1), \
+                self.assertRaises(OutboxError) as error:
+            self.stage(req)
+        self.assertNotIsInstance(error.exception, pilot.PendingReceipt)
+        self.assertEqual(review(self.ledger, self.path), {})
+        self.assertEqual(review_gaps(self.ledger, self.path), {})
+
+    def test_status_read_failure_after_job_commit_requires_reconciliation(self):
+        req = self.fx.request()
+        failure = sqlite3.OperationalError("fixture status read failed")
+        with patch.object(self.fx.store.grants, "status", side_effect=failure), \
+                self.assertRaises(pilot.PendingReceipt) as error:
+            self.stage(req)
+        self.assertEqual(error.exception.request_id, req["requestId"])
+        self.assertNotIn("fixture", str(error.exception))
+        self.fx.store = transport.RequestStore(self.ledger)
+        self.assertEqual(review_gaps(self.ledger, self.path),
+                         {req["requestId"]: ("submit", "QUEUED")})
+        with self.assertRaises(InvalidJob):
+            self.stage(req)
+        query = self.fx.request("status", req)
+        self.stage(query)
+        self.assertEqual(self.publish(query, 45)["state"], "QUEUED")
+
+    def test_size_limit_crossed_during_stage_does_not_repeat_the_job(self):
+        req = self.fx.request()
+        stage = self.box.stage
+
+        def stage_over_budget(body, actor):
+            # Simulate lost capacity after admission without assuming a page size.
+            with patch("host_receipt_outbox.MAX_STORE_BYTES", 1):
+                return stage(body, actor)
+
+        with patch.object(self.box, "stage", side_effect=stage_over_budget), \
+                self.assertRaises(pilot.PendingReceipt) as error:
+            self.stage(req)
+        self.assertEqual(error.exception.request_id, req["requestId"])
+        self.assertEqual(review_gaps(self.ledger, self.path),
+                         {req["requestId"]: ("submit", "QUEUED")})
+        with self.assertRaises(InvalidJob):
+            self.stage(req)

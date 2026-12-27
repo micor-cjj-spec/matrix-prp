@@ -204,12 +204,19 @@ class ReceiptOutbox:
                 schema(con)
             yield con
 
+    @staticmethod
+    def _check_size(con):
+        pages = con.execute("PRAGMA page_count").fetchone()[0]
+        size = con.execute("PRAGMA page_size").fetchone()[0]
+        need(pages * size <= MAX_STORE_BYTES)
+
     def check_ready(self):
         """Reject a known full or unavailable store before pilot admission.
 
         This is a preflight only. Stage rechecks capacity under its write lock.
         """
         with self._connect(readonly=True) as con:
+            self._check_size(con)
             active, = con.execute(
                 "SELECT count(*) FROM receipts WHERE state IN ('SENDING', 'UNCERTAIN') "
                 "OR (state='READY' AND staged>?)", (int(self.clock()) - MAX_AGE,)
@@ -237,9 +244,7 @@ class ReceiptOutbox:
                             (rid, body, md, *actor, now))
                 # Include the pending insert. Roll back on overflow, never evict
                 # history or prevent confirmation of an already claimed receipt.
-                pages = con.execute("PRAGMA page_count").fetchone()[0]
-                size = con.execute("PRAGMA page_size").fetchone()[0]
-                need(pages * size <= MAX_STORE_BYTES)
+                self._check_size(con)
         return rid
 
     def state(self, rid):
