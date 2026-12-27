@@ -7,6 +7,7 @@ reviewed private store and publisher identity are required for live use.
 """
 import base64
 import contextlib
+from dataclasses import dataclass, field
 import datetime
 import hashlib
 import os
@@ -35,6 +36,14 @@ MAX_AGE = 240
 
 class OutboxError(ValueError):
     pass
+
+
+@dataclass(frozen=True)
+class ReceiptClaim:
+    """Committed handoff data. Never log the encrypted body."""
+    body: str = field(repr=False)
+    digest: str
+    staged: int
 
 
 def need(ok):
@@ -254,22 +263,32 @@ class ReceiptOutbox:
             return row
 
     def claim(self, rid, *, expected_publisher=None):
+        actor = None if expected_publisher is None else actor_tuple(expected_publisher)
+        claimed = self._claim(rid, actor)
+        return None if claimed is None else claimed.body
+
+    def claim_with_metadata(self, rid, *, expected_publisher):
+        """Require a local publisher pin and preserve the original expiry window."""
+        return self._claim(rid, actor_tuple(expected_publisher))
+
+    def _claim(self, rid, actor):
         # The claim commits before any external publication. A crashed SENDING
         # claim is never re-sent, even if no remote comment can be located.
         with self._connect() as con:
             row = con.execute("SELECT body,digest,staged,state,actor_id,actor_login,actor_type "
                               "FROM receipts WHERE id=?", (rid,)).fetchone()
             need(row is not None and row[3] == "READY")
-            if expected_publisher is not None:
-                need(row[4:] == actor_tuple(expected_publisher))
+            if actor is not None:
+                need(row[4:] == actor)
             body, md, staged = row[:3]
+            need(type(staged) is int and staged > 0)
             need(receipt_id(body) == rid and hashlib.sha256(body.encode("ascii")).hexdigest() == md)
             now = int(self.clock())
             if not staged <= now < staged + MAX_AGE:
                 con.execute("UPDATE receipts SET state='EXPIRED' WHERE id=?", (rid,))
                 return None
             con.execute("UPDATE receipts SET state='SENDING',attempted=? WHERE id=?", (now, rid))
-            return body
+            return ReceiptClaim(body, md, staged)
 
     def uncertain(self, rid):
         with self._connect() as con:
