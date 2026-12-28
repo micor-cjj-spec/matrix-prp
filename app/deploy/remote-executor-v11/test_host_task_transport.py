@@ -166,14 +166,14 @@ class TransportTests(unittest.TestCase):
 
     def acquire_fixture(self, req):
         # Two distinct lookups: acquisition is never authoritative admission.
-        from unittest.mock import Mock, patch
+        from unittest.mock import Mock
         import host_event_source as source
+        from test_host_event_source import acquisition_identity
 
         event = self.event(req)
         issue, comment = self.records(event)
         lookup = Mock(return_value=(issue, comment))
-        with patch.object(source.os, "getuid", return_value=1000), \
-             patch.object(source.os, "geteuid", return_value=1000):
+        with acquisition_identity():
             raw = source.acquire_exact(comment["id"], self.clock, lookup)
         lookup.assert_called_once_with(t.ISSUE, comment["id"])
         return raw, issue, comment

@@ -8,13 +8,13 @@ import stat
 import zipfile
 
 
-# Reviewed LF source bytes at ecaef77e8db1c922e42ce9dadde66ae3dc59240f.
+# LF sources from d544533f plus the restricted acquisition identity check.
 # No discovery from the workspace, environment, or a supplied archive.
 SOURCES = {
     "bridge.py": "9c41fe75a5a7766507a7a5659e26404668ebfccc133e409f7abd0048e0c5aa88",
     "executor.py": "a18bc246e6050e97a0b9e3d2d9c459b7d595cb62c04a04d765e6448919fc4b35",
     "host_controller.py": "606681ddb8a21a9c04a9a225c3630fb927614af4395ea3a7793cb371632368a6",
-    "host_event_source.py": "100f6824137929e0bfeac5f872e393023972dfc63a69e8f03e88c79a766e5ad4",
+    "host_event_source.py": "b79c335ad33dcf30be936e5ab35d5076d7edfc7cb8f39d6a90b78838945030ea",
     "host_ingress.py": "d1231562634e973440fd8a5b93336b3865496c43f3435967394ab8147df476c2",
     "host_ops.py": "f7121f8bf6e32651347f29dfccf93a72f308c3335776cb489fa1cc6e1a393164",
     "host_readonly_receipts.py": "39bc4c4f95617cc2cc3900e59596be6e9e6e0bc94bc86f64c9fe032a26701639",

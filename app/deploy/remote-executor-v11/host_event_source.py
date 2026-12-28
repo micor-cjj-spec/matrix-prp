@@ -13,6 +13,40 @@ from host_task_transport import COMMENT, ISSUE, MAX_COMMENT
 from protocol import REPOSITORY, canonical, integer, require, uuid4_text
 
 MAX_EVENT = 128 * 1024
+_MAX_STATUS = 16 * 1024
+_CAPS = (b"CapInh", b"CapPrm", b"CapEff", b"CapBnd", b"CapAmb")
+_FIELDS = frozenset((*_CAPS, b"Uid", b"Gid", b"Groups", b"NoNewPrivs"))
+
+
+def _restricted_identity():
+    """Fail closed before lookup. Inspect this Linux thread, not just the process leader."""
+    uid, gid = os.geteuid(), os.getegid()
+    if uid <= 0 or gid <= 0 or os.getuid() != uid or os.getgid() != gid:
+        return False
+    try:
+        with open("/proc/thread-self/status", "rb") as stream:
+            raw = stream.read(_MAX_STATUS + 1)
+    except OSError:
+        return False
+    if len(raw) > _MAX_STATUS or not raw.endswith(b"\n"):
+        return False
+    fields = {}
+    for line in raw.split(b"\n"):
+        name, sep, value = line.partition(b":")
+        if name in _FIELDS:
+            if not sep or name in fields:
+                return False
+            fields[name] = value.split()
+    if fields.keys() != _FIELDS:
+        return False
+    # Real, effective, saved and filesystem IDs must all agree. A dedicated
+    # collector needs no supplementary group other than its primary group.
+    group = str(gid).encode("ascii")
+    return (fields[b"Uid"] == [str(uid).encode("ascii")] * 4
+            and fields[b"Gid"] == [group] * 4
+            and fields[b"Groups"] in ([], [group])
+            and fields[b"NoNewPrivs"] == [b"1"]
+            and all(fields[k] == [b"0000000000000000"] for k in _CAPS))
 
 
 def project_event(issue, comment, comment_id, now):
@@ -52,9 +86,7 @@ def project_event(issue, comment, comment_id, now):
 
 
 def acquire_exact(comment_id, clock=time.time, lookup=fetch_owner_approval):
-    # An acquisition process must never need root or a privileged service.
-    require(os.getuid() == os.geteuid() and os.geteuid() > 0,
-            "unprivileged acquisition required")
     integer(comment_id, 1, 2**63-1)
+    require(_restricted_identity(), "unprivileged acquisition required")
     issue, comment = lookup(ISSUE, comment_id)
     return project_event(issue, comment, comment_id, int(clock()))

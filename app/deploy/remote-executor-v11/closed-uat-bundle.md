@@ -19,8 +19,11 @@ incomplete output after any error. A digest alone does not establish origin.
 
 ## Inventory and review boundary
 
-The manifest in `closed_uat_bundle.py` pins the raw bytes of 12 modules at
-`ecaef77e8db1c922e42ce9dadde66ae3dc59240f`. Three modules provide exact event
+The manifest in `closed_uat_bundle.py` pins the raw bytes of 12 modules.
+Eleven match `d544533f55abd1b50730b2b71162353499d92230`. Only
+`host_event_source.py` has a new pin for the stricter acquisition identity
+check documented in [INGRESS.md](scheduler-review/INGRESS.md).
+Three modules provide exact event
 acquisition, read-only staging and the persistent outbox. Nine existing
 dependencies include the ingress revision with the restricted admission hook.
 The archive has fixed file ordering, timestamps and read-only file modes.
