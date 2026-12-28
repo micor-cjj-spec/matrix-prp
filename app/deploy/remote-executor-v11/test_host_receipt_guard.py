@@ -72,6 +72,17 @@ class ReconciliationGuard(unittest.TestCase):
             self.box.reconcile(RID, 42, lambda _: self.comment())
         self.assertEqual(self.box.state(RID), ("SENDING", None))
 
+    def test_delayed_claim_does_not_extend_confirmation_window(self):
+        self.now += MAX_AGE - 1
+        self.box.claim(RID)
+        timely = self.comment()
+        self.now += 1
+        with self.assertRaises(OutboxError):
+            self.box.reconcile(RID, 42, lambda _: self.comment())
+        self.assertEqual(self.box.state(RID), ("SENDING", None))
+        self.now += MAX_AGE
+        self.assertEqual(self.box.reconcile(RID, 42, lambda _: timely), 42)
+
     def test_late_comment(self):
         self.box.claim(RID)
         self.now += MAX_AGE + 1

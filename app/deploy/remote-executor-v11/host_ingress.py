@@ -11,7 +11,6 @@ import stat
 import sys
 import time
 
-from bridge import fetch_owner_approval
 import host_controller as controller
 from host_task_transport import RequestStore, accept
 from protocol import REPOSITORY, parse, require, InvalidJob
@@ -21,6 +20,9 @@ STATE = controller.STATE
 LEASE = CONFIG / "admission-lease.json"
 DATABASE = controller.DATABASE
 MAX_EVENT = 128 * 1024
+# No isolated verifier is installed. Only offline tests replace this binding.
+# Never use the collector's evidence or a direct GitHub client as a fallback.
+_OWNER_LOOKUP = None
 IDENTITIES = (
     ("recipient.crt", 0o444, 5000),
     ("recipient.key", 0o600, 16384),
@@ -89,13 +91,15 @@ def _accept_event(raw, clock, restrict=None):
     require(type(raw) is bytes and 0 < len(raw) <= MAX_EVENT, "invalid event size")
     event = parse(raw, limit=MAX_EVENT)
     require(type(event) is dict, "invalid event")
+    lookup = _OWNER_LOOKUP
+    require(callable(lookup), "independent verifier unavailable")
     recipient, recipient_key, signer, signer_key, approver = identities()
     store = GuardedStore(request_store(), clock)
     if restrict is not None:
         store = restrict(store)
     return accept(event, REPOSITORY, "refs/heads/main", store,
                   recipient, recipient_key, signer, signer_key, approver,
-                  fetch_owner_approval, clock)
+                  lookup, clock)
 
 
 def initialize_closed_store(path=DATABASE):

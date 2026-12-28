@@ -23,11 +23,27 @@ class IngressTests(unittest.TestCase):
 
     def test_bounded_event_before_keys(self):
         with patch.object(i, "admission_enabled", return_value=True), \
+             patch.object(i, "_OWNER_LOOKUP") as lookup, \
              patch.object(i, "identities") as keys:
             for raw in (b"", b"x"*(i.MAX_EVENT+1), b"[]", b'{"x":1,"x":2}'):
                 with self.assertRaises(InvalidJob):
                     i.process_event(raw)
             keys.assert_not_called()
+            lookup.assert_not_called()
+
+    def test_valid_lease_alone_cannot_authorize_private_access(self):
+        with patch.object(i.os.path, "lexists", return_value=False), \
+             patch.object(i, "read_private", return_value=canonical(
+                 {"version": 1, "issuedAt": 100, "expiresAt": 200})) as read, \
+             patch.object(i, "identities") as keys, \
+             patch.object(i, "request_store") as store, \
+             patch.object(i, "accept") as accept:
+            with self.assertRaisesRegex(InvalidJob, "^independent verifier unavailable$"):
+                i.process_event(canonical({"action": "created"}), lambda: 150)
+            read.assert_called_once_with(i.LEASE, 0o600, 1024)
+            keys.assert_not_called()
+            store.assert_not_called()
+            accept.assert_not_called()
 
     def test_recheck_after_authentication_before_store_mutation(self):
         store = Mock()
@@ -67,6 +83,7 @@ class IngressTests(unittest.TestCase):
         keys = tuple(b"fixture-" + bytes([n]) for n in range(5))
         store = Mock()
         with patch.object(i, "admission_enabled", return_value=True), \
+             patch.object(i, "_OWNER_LOOKUP") as lookup, \
              patch.object(i, "identities", return_value=keys), \
              patch.object(i, "request_store", return_value=store), \
              patch.object(i, "accept", return_value="encrypted-fixture") as accept:
@@ -76,7 +93,7 @@ class IngressTests(unittest.TestCase):
             self.assertEqual(args[1:3], (i.REPOSITORY, "refs/heads/main"))
             self.assertIs(args[3].store, store)
             self.assertEqual(args[4:9], keys)
-            self.assertIs(args[9], i.fetch_owner_approval)
+            self.assertIs(args[9], lookup)
 
 
 if __name__ == "__main__":
