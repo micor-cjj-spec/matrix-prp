@@ -190,7 +190,7 @@ class TransportTests(unittest.TestCase):
         with patch.object(ingress, "admission_enabled", side_effect=lease), \
              patch.object(ingress, "identities", return_value=keys), \
              patch.object(ingress, "request_store", return_value=self.store), \
-             patch.object(ingress, "fetch_owner_approval", lookup):
+             patch.object(ingress, "_OWNER_LOOKUP", lookup):
             receipt = ingress.process_event(raw, self.clock)
         lookup.assert_called_once_with(t.ISSUE, comment["id"])
         return receipt

@@ -65,7 +65,7 @@ class Handoff(unittest.TestCase):
         with patch.object(host_ingress, "identities", return_value=ids), \
                 patch.object(host_ingress, "request_store", return_value=self.fx.store), \
                 patch.object(host_ingress, "admission_enabled", side_effect=(True, True)), \
-                patch.object(host_ingress, "fetch_owner_approval", return_value=(issue, comment)):
+                patch.object(host_ingress, "_OWNER_LOOKUP", return_value=(issue, comment)):
             rid = pilot.stage_readonly_event(raw, self.box, bot.BOT, self.fx.clock)
         self.assertEqual(rid, req["requestId"])
         self.assertEqual(self.box.state(rid), ("READY", None))

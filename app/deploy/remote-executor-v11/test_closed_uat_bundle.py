@@ -66,7 +66,7 @@ for legacy, lease in (
           patch.object(host_ingress, 'read_private', side_effect=[lease]) as read,
           patch.object(host_ingress, 'identities') as keys,
           patch.object(host_ingress, 'request_store') as store,
-          patch.object(host_ingress, 'fetch_owner_approval') as lookup):
+          patch.object(host_ingress, '_OWNER_LOOKUP') as lookup):
         try:
             pilot.stage_readonly_event(b'{}', box, actor, clock=lambda: 150)
         except InvalidJob as exc:
@@ -81,6 +81,28 @@ for legacy, lease in (
         keys.assert_not_called()
         store.assert_not_called()
         lookup.assert_not_called()
+        assert not box.mock_calls
+# A valid synthetic lease must still fail before any private access. Leave
+# the packaged verifier binding untouched and exercise both admission paths.
+with (patch.object(host_ingress.os.path, 'lexists', return_value=False),
+      patch.object(host_ingress, 'read_private',
+                   return_value=b'{"version":1,"issuedAt":100,"expiresAt":200}') as read,
+      patch.object(host_ingress, 'identities') as keys,
+      patch.object(host_ingress, 'request_store') as store,
+      patch.object(host_ingress, 'accept') as accept):
+    for attempt in (lambda: host_ingress.process_event(b'{}', clock=lambda: 150),
+                    lambda: pilot.stage_readonly_event(b'{}', box, actor, clock=lambda: 150)):
+        read.reset_mock()
+        try:
+            attempt()
+        except InvalidJob as exc:
+            assert str(exc) == 'independent verifier unavailable'
+        else:
+            raise AssertionError('admission without an independent verifier')
+        read.assert_called_once_with(host_ingress.LEASE, 0o600, 1024)
+        keys.assert_not_called()
+        store.assert_not_called()
+        accept.assert_not_called()
         assert not box.mock_calls
 assert not denied, denied
 

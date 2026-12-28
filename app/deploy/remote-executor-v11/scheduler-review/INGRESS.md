@@ -33,6 +33,21 @@ have different trust boundaries. This guard neither grants access to the
 host store nor verifies filesystem, network or service isolation. Keep those
 controls independent and leave the legacy relay closed.
 
+## Privileged admission stays offline
+
+The admission adapter no longer imports the GitHub reader. No isolated
+verifier is installed. With a valid lease and a bounded, parseable event,
+both admission paths refuse the request before loading identity material,
+opening the task store or staging a receipt. There is no event field,
+environment variable or CLI switch that supplies verification.
+
+Only offline tests substitute a synthetic lookup. They exercise the
+independent authentication and late lease check. Production use requires
+separate review of verifier identity, freshness, exact comment binding
+and operating-system network isolation. Do not use the collector's result
+as independent confirmation. This change supplies no transport and does
+not restrict the network capabilities of an existing service.
+
 Remaining integration: independently review local admission boundary,
 separate identity provisioning, authenticated request/receipt transport,
 bounded one-shot actual acceptance, revocation and cleanup. Do not activate

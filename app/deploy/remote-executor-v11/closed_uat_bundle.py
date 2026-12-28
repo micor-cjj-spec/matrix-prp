@@ -8,14 +8,14 @@ import stat
 import zipfile
 
 
-# LF sources from d544533f plus the restricted acquisition identity check.
+# LF sources from cea579af with direct owner lookup removed from admission.
 # No discovery from the workspace, environment, or a supplied archive.
 SOURCES = {
     "bridge.py": "9c41fe75a5a7766507a7a5659e26404668ebfccc133e409f7abd0048e0c5aa88",
     "executor.py": "a18bc246e6050e97a0b9e3d2d9c459b7d595cb62c04a04d765e6448919fc4b35",
     "host_controller.py": "606681ddb8a21a9c04a9a225c3630fb927614af4395ea3a7793cb371632368a6",
     "host_event_source.py": "b79c335ad33dcf30be936e5ab35d5076d7edfc7cb8f39d6a90b78838945030ea",
-    "host_ingress.py": "d1231562634e973440fd8a5b93336b3865496c43f3435967394ab8147df476c2",
+    "host_ingress.py": "61c53194fede33cf60e7b283f24ff98f502fa969bc537254e3240cdaadb21d71",
     "host_ops.py": "f7121f8bf6e32651347f29dfccf93a72f308c3335776cb489fa1cc6e1a393164",
     "host_readonly_receipts.py": "39bc4c4f95617cc2cc3900e59596be6e9e6e0bc94bc86f64c9fe032a26701639",
     "host_receipt_outbox.py": "8c9239efead712363c843c979b4a376d4eaa9beff949050a6bc13681b72775cb",
