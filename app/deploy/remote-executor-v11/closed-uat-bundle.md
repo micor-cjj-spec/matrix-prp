@@ -19,14 +19,11 @@ incomplete output after any error. A digest alone does not establish origin.
 
 ## Inventory and review boundary
 
-The manifest in `closed_uat_bundle.py` pins the raw bytes of 12 modules.
-Eleven match `cea579af6f34d622dd0b108389a0efa189da5710`. Only
-`host_ingress.py` has a new pin. The adapter refuses admission before
-loading identities or opening the task store when independent verification
-is unavailable. See [INGRESS.md](scheduler-review/INGRESS.md).
-Three modules provide exact event
-acquisition, read-only staging and the persistent outbox. Nine existing
-dependencies include the ingress revision with the restricted admission hook.
+The manifest in `closed_uat_bundle.py` pins the raw bytes of 14 modules.
+Nine match `cea579af6f34d622dd0b108389a0efa189da5710`. Three changed
+modules cover closed general admission, restricted staging and the original
+publication window. Two new modules verify independent observations and
+the three receipts. See [INGRESS.md](scheduler-review/INGRESS.md).
 The archive has fixed file ordering, timestamps and read-only file modes.
 
 The archive has no ZIP entrypoint. Four imported modules retain individual
@@ -43,8 +40,10 @@ interpreter with only the archive and standard library. It uses the packaged
 admission check with synthetic file inputs for an active legacy gate and
 missing, malformed, expired or future leases. Each case must stop before
 identity lookup, task store access, owner lookup or outbox use.
-A valid synthetic lease also tests both admission paths with the packaged
-verifier binding unchanged. Both must stop before accessing private state.
+A valid synthetic lease also tests both admission paths without independent
+evidence. Both must stop before accessing private state. The separate
+`test_readonly_review.py` integration suite uses temporary certificates,
+synthetic local approvals, mock API responses and disposable databases.
 
 The test records selected Python audit events for file opens, database
 connections, networking and process creation, including attempts whose

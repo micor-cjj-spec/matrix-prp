@@ -8,7 +8,7 @@ import stat
 import zipfile
 
 
-# LF sources from cea579af with direct owner lookup removed from admission.
+# Reviewed LF sources for the #506 read-only pilot and independent verification.
 # No discovery from the workspace, environment, or a supplied archive.
 SOURCES = {
     "bridge.py": "9c41fe75a5a7766507a7a5659e26404668ebfccc133e409f7abd0048e0c5aa88",
@@ -17,11 +17,13 @@ SOURCES = {
     "host_event_source.py": "b79c335ad33dcf30be936e5ab35d5076d7edfc7cb8f39d6a90b78838945030ea",
     "host_ingress.py": "61c53194fede33cf60e7b283f24ff98f502fa969bc537254e3240cdaadb21d71",
     "host_ops.py": "f7121f8bf6e32651347f29dfccf93a72f308c3335776cb489fa1cc6e1a393164",
-    "host_readonly_receipts.py": "39bc4c4f95617cc2cc3900e59596be6e9e6e0bc94bc86f64c9fe032a26701639",
-    "host_receipt_outbox.py": "8c9239efead712363c843c979b4a376d4eaa9beff949050a6bc13681b72775cb",
+    "host_readonly_receipts.py": "8252d05b8cf48214fc02d0a067bae2e9431762de8ad90dd3307c9cfae554d0a1",
+    "host_receipt_outbox.py": "4b46eb37d1a9e173d3ca3cc18e2fe3d76c8486ef9e7b8687077f9047b862dc1c",
     "host_records.py": "fb4ada4042121ab308de8a814536cdcfd4d9a0276f04b2afe7407a5b652c2e75",
     "host_task_transport.py": "5e0f834a7d9e8cf69ef3e9f653842a8c9f561299ec08ba6371d103473abecc37",
     "protocol.py": "2dbc71f0e08133f7d96d2dcde1f98091689fd8c4fe98fc556b70e0d3c3f6c379",
+    "readonly_evidence.py": "4f7e8735b23ed02e97349613181aeaf94b9df12d1568bd654932fcee73810764",
+    "readonly_review.py": "4b57d862fa1f8221aaeda094ec60a55374f60aefdfac028facfe8c4f654dead2",
     "task_grant.py": "b8b1a2ed69fcf64d7744f877a3cc138ed47e85b5718f2f1f98ced13807f0ead8"
 }
 ROOT = Path(__file__).resolve().parent

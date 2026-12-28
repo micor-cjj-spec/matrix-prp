@@ -298,9 +298,13 @@ class ReceiptOutbox:
         # Metadata must come from the trusted publisher's 201 response or a
         # separate fixed-route GitHub API read; not a user-supplied JSON blob.
         with self._connect() as con:
-            row = con.execute("SELECT body,digest,actor_id,actor_login,actor_type,attempted,state,comment_id FROM receipts WHERE id=?", (rid,)).fetchone()
+            row = con.execute("""SELECT body,digest,actor_id,actor_login,actor_type,
+                                  attempted,state,comment_id,staged FROM receipts WHERE id=?""",
+                              (rid,)).fetchone()
             need(row is not None and row[6] in ("SENDING", "UNCERTAIN", "PUBLISHED"))
-            body, md, aid, login, kind, attempted, state, previous = row
+            body, md, aid, login, kind, attempted, state, previous, staged = row
+            need(type(staged) is int and type(attempted) is int
+                 and 0 < staged <= attempted < staged + MAX_AGE)
             need(receipt_id(body) == rid and hashlib.sha256(body.encode("ascii")).hexdigest() == md)
             need(type(comment) is dict and type(comment.get("id")) is int and 0 < comment["id"] < 2**63 and
                  comment.get("url") == COMMENT_URL + str(comment["id"]) and
@@ -308,7 +312,8 @@ class ReceiptOutbox:
                  actor_tuple(comment.get("user")) == (aid, login, kind))
             created = timestamp(comment.get("created_at"))
             need(created == timestamp(comment.get("updated_at")) and
-                 attempted - 15 <= created <= min(int(self.clock()) + 15, attempted + MAX_AGE))
+                 attempted - 15 <= created <= int(self.clock()) + 15
+                 and created < staged + MAX_AGE)
             need(previous is None or previous == comment["id"])
             con.execute("UPDATE receipts SET state='PUBLISHED',comment_id=? WHERE id=?", (comment["id"], rid))
         return comment["id"]

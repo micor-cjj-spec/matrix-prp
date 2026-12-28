@@ -35,20 +35,49 @@ controls independent and leave the legacy relay closed.
 
 ## Privileged admission stays offline
 
-The admission adapter no longer imports the GitHub reader. No isolated
-verifier is installed. With a valid lease and a bounded, parseable event,
-both admission paths refuse the request before loading identity material,
-opening the task store or staging a receipt. There is no event field,
-environment variable or CLI switch that supplies verification.
+The general admission adapter has no GitHub reader. Its lookup binding is
+empty outside tests. The only evidence-aware adapter is the read-only
+pilot. Neither an event field nor an environment variable can authorize
+the request. Missing approval or missing verification stops the pilot.
 
-Only offline tests substitute a synthetic lookup. They exercise the
-independent authentication and late lease check. Production use requires
-separate review of verifier identity, freshness, exact comment binding
-and operating-system network isolation. Do not use the collector's result
-as independent confirmation. This change supplies no transport and does
-not restrict the network capabilities of an existing service.
+## Separately reviewed, one-job acceptance
 
-Remaining integration: independently review local admission boundary,
-separate identity provisioning, authenticated request/receipt transport,
-bounded one-shot actual acceptance, revocation and cleanup. Do not activate
-or change publication hold based on acquisition tests.
+The following contracts describe library boundaries for the non-production
+`host.info/self` pilot. No listener, automatic dispatch or service is installed.
+
+* **Independent observation.** A separate restricted reviewer re-reads the
+  fixed issue and exact comment. It checks the route, author and timestamps.
+  A dedicated CMS identity signs only domain-separated metadata, including
+  the purpose, exact comment ID, creation time and SHA-256 of the body.
+  The signed record contains no comment body. It expires after 30 seconds.
+  A reviewer is a separate trust anchor. A compromised reviewer could lie
+  about a read. Keep its key away from the collector, host and publisher.
+* **Local approval.** The offline host uses the existing protected configuration
+  directory and file checks. The public review pin is `readonly-reviewer.crt`
+  (0444). A local operator controls `readonly-approval.json` (0600). It binds
+  version 1, action, requestId, jobId, taskId, grantId, commentId, bodySha256,
+  issuedAt and expiresAt for one exact encrypted comment. The window is at most
+  240 seconds. Each action needs its own decision. An observation cannot create
+  an approval or prove that chat approval occurred.
+* **Admission.** The signed observation and the collected event must match.
+  The host separately checks the verifier identity against the recipient,
+  signer, approver and reply identities. The existing transport still validates
+  the encrypted request, owner, grant and replay records. The adapter limits
+  actions to submit, status and result for the fixed manifest. It rechecks
+  the local approval, pin, lease and observation before and after opening
+  the store. There is no fallback to a network lookup or to broader operations.
+* **Confirmation.** Each receipt uses the existing separately approved
+  [manual handoff](../uat-receipt-bot.md). Publication must precede the
+  original staging deadline. A later independent observation can confirm a
+  timely publication even after restart. Missing or conflicting evidence
+  leaves the claim unresolved. Never repeat a send or a submission.
+* **Recipient.** The recipient checks three fresh readbacks with separately
+  pinned reviewer and signer certificates. The evidence must cover distinct
+  comments and requests for the same job, grant, task and reply identity.
+  The expected states are queued, successful without result, and successful
+  with result. The completion report contains only a count and state.
+
+The offline tests simulate the APIs and local trust inputs. Before any
+real use, separately review the service identities, process confinement,
+key separation, private storage and revocation. This code leaves existing
+service permissions and production publication controls untouched.

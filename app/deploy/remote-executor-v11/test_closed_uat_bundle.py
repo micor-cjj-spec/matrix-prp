@@ -145,7 +145,8 @@ class ClosedBundleTests(unittest.TestCase):
     def test_exact_readonly_inventory(self):
         expected = {"bridge", "executor", "host_controller", "host_event_source", "host_ingress",
                     "host_ops", "host_readonly_receipts", "host_receipt_outbox", "host_records",
-                    "host_task_transport", "protocol", "task_grant"}
+                    "host_task_transport", "protocol", "task_grant",
+                    "readonly_evidence", "readonly_review"}
         with zipfile.ZipFile(io.BytesIO(bundle.snapshot())) as z:
             self.assertEqual(z.namelist(), sorted(x + ".py" for x in expected))
             for entry in z.infolist():

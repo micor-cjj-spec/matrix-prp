@@ -65,13 +65,19 @@ def _pin(actor):
     return {"id": uid, "login": login, "type": kind}
 
 
-def stage_readonly_event(raw, box, publisher, clock=time.time):
+def stage_readonly_event(raw, box, publisher, clock=time.time, *, proof=None):
     """Stage the authenticated response only. Return no plaintext or keys."""
     pin = _pin(publisher)
     require(isinstance(box, ReceiptOutbox), "pilot outbox required")
     guard = _ReadOnlyStore(box)
     try:
-        body = host_ingress._accept_event(raw, clock, guard.restrict)
+        if proof is None:
+            body = host_ingress._accept_event(raw, clock, guard.restrict)
+        else:
+            from readonly_evidence import BOT
+            from readonly_review import _accept_readonly
+            require(pin == BOT, "fixed pilot publisher required")
+            body = _accept_readonly(raw, proof, guard, clock)
         rid = guard.request_id
         if receipt_id(body) != rid or box.stage(body, pin) != rid:
             raise OutboxError("unexpected receipt identity")

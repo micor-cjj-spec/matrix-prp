@@ -26,6 +26,12 @@ The workflow must run from protected main on a GitHub-hosted runner as the repos
 
 ## Evidence and limits
 
+The host checks creation time against the original staging deadline even
+when the claim was delayed. The bot also checks creation time against the
+approved expiry on the POST response and independent readback. A late or
+ambiguous result cannot be retried. The [read-only verification contract](scheduler-review/INGRESS.md)
+describes separate review and recipient checks.
+
 The bot validates the outer CMS encoding and approval digest. Only a trusted outbox can establish the receipt's origin and only the intended recipient can decrypt and check the inner signed response. A GitHub owner identity does not independently establish chat approval. The bot reads the original owner comment and rejects closed issues, stale or edited requests, mismatched IDs, changed main and incomplete or duplicate discovery results. The bounded discovery page is an additional check, not an exactly-once ledger.
 
 The job's temporary SQLite copy checks the returned bot, route, body, timestamps and exact comment readback. It is discarded at exit. A successful run emits the confirmed comment ID. The controller must independently read that ID and reconcile its own durable record. A missing response, timeout, cancellation or readback error leaves the host claim uncertain. Reconcile by read-only lookup, never a blind second POST.

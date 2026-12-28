@@ -63,6 +63,16 @@ class BotTests(unittest.TestCase):
         self.env["PRP_506_RECEIPT_APPROVAL"] = json.dumps(self.approval)
         return bot.publish(self.env, self.inputs, "offline-test-token", lambda: self.now)
 
+    def test_comment_creation_must_precede_approval_expiry(self):
+        from datetime import datetime, timezone
+        self.approval["expiresAt"] = self.now + 1
+        late = datetime.fromtimestamp(self.now + 1, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.pub.lookup.return_value.update(created_at=late, updated_at=late)
+        with self.assertRaises(InvalidJob):
+            self.publish()
+        self.pub.post.assert_called_once()
+        self.pub.lookup.assert_called_once_with(98)
+
     def test_real_envelope_exact_post_and_readback(self):
         self.assertEqual(self.publish(), 98)
         self.source.assert_called_once_with(506, self.comment["id"])

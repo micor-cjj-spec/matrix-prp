@@ -99,14 +99,20 @@ def publish(env, inputs, token, clock=time.time):
 
     def send_once(value):
         check_window(approval, int(clock()))
-        return publisher.post(value)
+        return within_approval(publisher.post(value))
+
+    def within_approval(comment):
+        require(type(comment) is dict
+                and timestamp(comment.get("created_at")) < approval["expiresAt"],
+                "publication outside approval")
+        return comment
 
     with tempfile.TemporaryDirectory() as tmp:
         box = ReceiptOutbox.initialize(Path(tmp) / "receipt-outbox.sqlite", clock)
         box.stage(body, BOT)
         posted = box.publish_once(rid, send_once, expected_publisher=BOT)
         integer(posted, 1, 2**63 - 1)
-        return box.reconcile(rid, posted, publisher.lookup)
+        return box.reconcile(rid, posted, lambda cid: within_approval(publisher.lookup(cid)))
 
 
 def main():
