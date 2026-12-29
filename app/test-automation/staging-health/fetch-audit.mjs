@@ -83,14 +83,14 @@ export function storageUrl(location) {
   return u;
 }
 
-function jwt(key) {
+export function jwt(key) {
   const now = Math.floor(Date.now() / 1000);
   const encode = obj => Buffer.from(JSON.stringify(obj)).toString('base64url');
   const input = encode({alg:'RS256',typ:'JWT'}) + '.' + encode({iat:now-60, exp:now+240, iss:String(appId)});
   return input + '.' + sign('RSA-SHA256', Buffer.from(input), key).toString('base64url');
 }
 
-async function api(path, token, method='GET', expected=200, body) {
+export async function api(path, token, method='GET', expected=200, body) {
   const res = await fetch('https://api.github.com' + path, {
     method, redirect:'manual', signal:AbortSignal.timeout(15000),
     headers: { Authorization:'Bearer ' + token, Accept:'application/vnd.github+json',
