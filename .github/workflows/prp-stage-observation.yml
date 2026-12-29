@@ -1,0 +1,43 @@
+name: PRP staging operator observation review
+on:
+  push:
+    branches: [uat/prp-staging-health]
+    paths: ['.github/workflows/prp-stage-observation.yml']
+permissions:
+  contents: read
+jobs:
+  review:
+    if: >-
+      github.repository_id == '1261866723' &&
+      github.actor_id == '123868412' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/uat/prp-staging-health' &&
+      github.run_attempt == 1
+    environment:
+      name: prp-staging-health-review
+      deployment: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 0e4c85e090384b7d7a0ee9bd6ad100795bfbf168
+          persist-credentials: false
+          sparse-checkout: |
+            app/test-automation/staging-health
+            app/test-automation/staging-host-audit
+      - name: Verify one signed staging observation and the native probe record
+        env:
+          STAGING_HEALTH_KEY: ${{ secrets.PRP_STAGING_HEALTH_REVIEW_KEY }}
+          SIGNED_OBSERVATION: ${{ secrets.PRP_OBSERVATION_52526805993 }}
+          EXPECTED_SHA256: '70d96be20d5012bb92fa00586fbc38275c278faebac36cce563442e169a6f2ff'
+        run: node app/test-automation/staging-host-audit/verify.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: staging-attestation-${{ github.run_id }}
+          path: staging-attestation.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Summarize the trust boundary
+        run: |
+          echo "The App verified the signed operator observation of a non-root self read in the existing staging container. Actions authenticated the staging host separately. The relay was skipped. No GitHub runner executed a command on the server." >> "$GITHUB_STEP_SUMMARY"
