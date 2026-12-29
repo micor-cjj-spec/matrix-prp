@@ -50,3 +50,44 @@ jobs:
       - name: Read back the receipt and check this run
         working-directory: evidence
         run: python3 -IB ../app/test-automation/staging-health/health.py verify "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+  app-audit:
+    needs: verify
+    if: >-
+      github.repository_id == '1261866723' &&
+      github.actor_id == '123868412' &&
+      github.ref == 'refs/heads/uat/prp-staging-health' &&
+      github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    environment:
+      name: prp-staging-health-review
+      deployment: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 4515cc4cfdb5a54886462f3c9d0ca48eefd6bf4d
+          persist-credentials: false
+          sparse-checkout: app/test-automation/staging-health
+      - name: Test pinned audit policy without credentials
+        working-directory: app/test-automation/staging-health
+        run: |
+          node --test test_fetch.mjs
+          python3 -IB -m unittest discover -s . -p test_audit.py -v
+      - name: Read the current health artifacts through the dedicated App
+        working-directory: ${{ runner.temp }}
+        env:
+          STAGING_HEALTH_KEY: ${{ secrets.PRP_STAGING_HEALTH_REVIEW_KEY }}
+        run: node "$GITHUB_WORKSPACE/app/test-automation/staging-health/fetch-audit.mjs"
+      - name: Rebuild the receipt after revoking installation access
+        working-directory: ${{ runner.temp }}
+        run: |
+          python3 -ESB "$GITHUB_WORKSPACE/app/test-automation/staging-health/audit.py" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          echo "Independent App review passed for staging health only. Both archive digests matched and temporary access was revoked." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: staging-app-review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/app-review.json
+          retention-days: 7
+          if-no-files-found: error
