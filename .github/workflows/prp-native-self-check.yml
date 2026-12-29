@@ -1,0 +1,142 @@
+name: PRP native nonproduction self check
+on:
+  push:
+    branches: [uat/prp-staging-health]
+    paths:
+      - '.github/workflows/prp-native-self-check.yml'
+      - 'app/test-automation/staging-health/native/**'
+permissions:
+  contents: read
+env:
+  CHECK_DIR: app/test-automation/staging-health/native
+jobs:
+  submit:
+    if: >-
+      github.repository_id == '1261866723' &&
+      github.actor_id == '123868412' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/uat/prp-staging-health'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    outputs:
+      request_sha: ${{ steps.create.outputs.request_sha }}
+      archive_id: ${{ steps.archive.outputs.artifact-id }}
+      archive_digest: ${{ steps.archive.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 439007eaaf823eed6bc08e074920232a491d6b3d
+          persist-credentials: false
+          sparse-checkout: app/test-automation/staging-health
+      - name: Validate the self-only contract
+        run: node --test "$CHECK_DIR/receipt.test.mjs"
+      - name: Bind one request to this run and attempt
+        id: create
+        run: node "$CHECK_DIR/receipt.mjs" submit
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: archive
+        with:
+          retention-days: 7
+          if-no-files-found: error
+          name: self-request-${{ github.run_id }}-${{ github.run_attempt }}
+          path: request.json
+
+  execute:
+    needs: submit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      REQUEST_SHA: ${{ needs.submit.outputs.request_sha }}
+    outputs:
+      public_key: ${{ steps.seal.outputs.public_key }}
+      archive_id: ${{ steps.archive.outputs.artifact-id }}
+      archive_digest: ${{ steps.archive.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 439007eaaf823eed6bc08e074920232a491d6b3d
+          persist-credentials: false
+          sparse-checkout: app/test-automation/staging-health
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: self-request-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidence
+      - name: Check binding before reading the ephemeral Linux host
+        working-directory: evidence
+        run: node "$GITHUB_WORKSPACE/$CHECK_DIR/receipt.mjs" validate
+      - name: Read only this hosted runner in a disconnected container
+        working-directory: evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=python:3.13-alpine@sha256:8f4d8ec8d5b2dfa4e337d6d8daf296a1f71203635ba2a1986873e3f617ec8391
+          docker pull "$image"
+          work=$(mktemp -d "$RUNNER_TEMP/self.XXXXXXXX")
+          chmod 755 "$work"
+          install -m 0444 "$GITHUB_WORKSPACE/$CHECK_DIR/read_self.py" "$work/"
+          timeout 10s docker run --rm --pull=never --user=65172:65172 --network=none \
+            --read-only --cap-drop=ALL --security-opt=no-new-privileges=true --ipc=none \
+            --pids-limit=20 --memory=96m --memory-swap=96m --cpus=0.5 --log-driver=none \
+            --mount="type=bind,src=$work,dst=/check,readonly" --workdir=/check \
+            --entrypoint=/usr/local/bin/python3 "$image" -ISB read_self.py > observation.json
+      - name: Separate status and sign the sanitized result
+        id: seal
+        working-directory: evidence
+        run: node "$GITHUB_WORKSPACE/$CHECK_DIR/receipt.mjs" seal
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: archive
+        with:
+          retention-days: 7
+          if-no-files-found: error
+          name: self-receipt-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            evidence/status.json
+            evidence/receipt.json
+
+  review:
+    needs: [submit, execute]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    environment:
+      name: prp-staging-health-review
+      deployment: false
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 439007eaaf823eed6bc08e074920232a491d6b3d
+          persist-credentials: false
+          sparse-checkout: app/test-automation/staging-health
+      - name: Independently verify jobs and artifacts using the read-only App
+        env:
+          STAGING_HEALTH_KEY: ${{ secrets.PRP_STAGING_HEALTH_REVIEW_KEY }}
+          REQUEST_ID: ${{ needs.submit.outputs.archive_id }}
+          REQUEST_DIGEST: ${{ needs.submit.outputs.archive_digest }}
+          RESULT_ID: ${{ needs.execute.outputs.archive_id }}
+          RESULT_DIGEST: ${{ needs.execute.outputs.archive_digest }}
+        run: node "$CHECK_DIR/check-provenance.mjs"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: self-request-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidence
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: self-receipt-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidence
+      - name: Verify the signature and bind the receipt to this attempt
+        working-directory: evidence
+        env:
+          REQUEST_SHA: ${{ needs.submit.outputs.request_sha }}
+          PUBLIC_KEY: ${{ needs.execute.outputs.public_key }}
+        run: |
+          node "$GITHUB_WORKSPACE/$CHECK_DIR/receipt.mjs" review
+          cp review.json "$GITHUB_WORKSPACE/"
+          echo "Verified host.info/self on an ephemeral GitHub-hosted runner. No staging server or production host was addressed by this workflow." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: archive
+        with:
+          retention-days: 7
+          if-no-files-found: error
+          name: self-review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            review.json
+            provenance.json
