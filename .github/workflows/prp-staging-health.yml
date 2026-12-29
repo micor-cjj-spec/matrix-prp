@@ -1,0 +1,52 @@
+name: PRP staging anonymous health receipt
+on:
+  push:
+    branches: [uat/prp-staging-health]
+    paths:
+      - '.github/workflows/prp-staging-health.yml'
+      - '.github/workflows/prp-staging-health-review.yml'
+      - 'app/test-automation/staging-health/**'
+permissions:
+  contents: read
+jobs:
+  observe:
+    if: >-
+      github.repository_id == '1261866723' &&
+      github.actor_id == '123868412' &&
+      github.ref == 'refs/heads/uat/prp-staging-health'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Test fail-closed checks using fixtures
+        run: python3 -IB -m unittest discover -s app/test-automation/staging-health -v
+      - name: Read the fixed public staging health endpoint
+        run: python3 -IB app/test-automation/staging-health/health.py read "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > first.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: staging-read-${{ github.run_id }}-${{ github.run_attempt }}
+          path: first.json
+          if-no-files-found: error
+          retention-days: 1
+  review:
+    needs: observe
+    uses: micor-cjj-spec/matrix-prp/.github/workflows/prp-staging-health-review.yml@2ceebcc692d89fdeb7c3deaaa5affac0741b068e
+  verify:
+    needs: review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: staging-health-${{ github.run_id }}-${{ github.run_attempt }}
+          path: evidence
+      - name: Read back the receipt and check this run
+        working-directory: evidence
+        run: python3 -IB ../app/test-automation/staging-health/health.py verify "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
