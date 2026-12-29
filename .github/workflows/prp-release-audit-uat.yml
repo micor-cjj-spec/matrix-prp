@@ -1,0 +1,81 @@
+name: PRP non-production release inventory round trip
+on:
+  push:
+    branches: ['uat/506-actions-release-20261229']
+    paths:
+      - '.github/workflows/prp-release-audit-uat.yml'
+      - 'app/test-automation/release-audit/**'
+permissions:
+  contents: read
+
+jobs:
+  send:
+    if: github.repository == 'micor-cjj-spec/matrix-prp' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - name: Calculate the fixed inventory in a networkless container
+        run: bash app/test-automation/release-audit/run.sh send
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: inventory-${{ github.run_id }}-${{ github.run_attempt }}
+          path: out/inventory.json
+          retention-days: 1
+          if-no-files-found: error
+
+  review:
+    needs: send
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    outputs:
+      reviewer: ${{ steps.sign.outputs.reviewer }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: inventory-${{ github.run_id }}-${{ github.run_attempt }}
+          path: incoming
+      - name: Compare with the pinned inventory and sign inside a fresh container
+        id: sign
+        run: bash app/test-automation/release-audit/run.sh review
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: out/review.json
+          retention-days: 1
+          if-no-files-found: error
+
+  verify:
+    needs: [send, review]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: inventory-${{ github.run_id }}-${{ github.run_attempt }}
+          path: incoming
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: returned
+      - name: Verify the receipt and exercise negative controls
+        env:
+          REVIEWER_PIN: ${{ needs.review.outputs.reviewer }}
+        run: bash app/test-automation/release-audit/run.sh verify
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-${{ github.run_id }}-${{ github.run_attempt }}
+          path: out/verified.json
+          retention-days: 1
+          if-no-files-found: error
