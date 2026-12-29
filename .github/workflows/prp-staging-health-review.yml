@@ -1,0 +1,54 @@
+name: PRP staging health independent review
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: >-
+      github.repository_id == '1261866723' &&
+      github.ref == 'refs/heads/uat/prp-staging-health' &&
+      github.event_name == 'push' &&
+      github.actor_id == '123868412'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify fixed client and independently read staging health
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'cbcf13d1b24e71a77795a28657f1bd393e67ceeba9e589acea2372f2b4904f81  app/test-automation/staging-health/health.py' | sha256sum -c -
+          python3 -IB app/test-automation/staging-health/health.py review "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/second.json"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: staging-read-${{ github.run_id }}-${{ github.run_attempt }}
+          path: first
+      - name: Reject stale, duplicate or mismatched observations in an isolated container
+        shell: bash
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d "$RUNNER_TEMP/review.XXXXXXXX")
+          chmod 755 "$work"
+          install -m 0444 first/first.json "$RUNNER_TEMP/second.json" app/test-automation/staging-health/health.py "$work/"
+          image=python:3.13-alpine@sha256:8f4d8ec8d5b2dfa4e337d6d8daf296a1f71203635ba2a1986873e3f617ec8391
+          docker pull "$image"
+          docker run --rm --network=none --pull=never --read-only --user=65172:65172 \
+            --cap-drop=ALL --security-opt=no-new-privileges=true --ipc=none --pids-limit=20 \
+            --memory=96m --memory-swap=96m --cpus=0.5 --log-driver=none \
+            --mount="type=bind,src=$work,dst=/review,readonly" --workdir=/review \
+            --entrypoint=/usr/local/bin/python3 "$image" -ISB health.py compare \
+            "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > health-receipt.json
+          python3 -IB app/test-automation/staging-health/health.py verify "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        id: receipt
+        with:
+          name: staging-health-${{ github.run_id }}-${{ github.run_attempt }}
+          path: health-receipt.json
+          retention-days: 1
+          if-no-files-found: error
