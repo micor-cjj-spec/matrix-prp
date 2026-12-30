@@ -5,7 +5,6 @@ fixed read-only collector principles. No caller URLs, token,
 redirects, private input, workflow dispatch, write, or state transaction.
 """
 import datetime
-import hashlib
 import json
 import os
 import re
@@ -19,23 +18,30 @@ ROOT = "https://api.github.com/repos/micor-cjj-spec/matrix-prp"
 REPOSITORY = "micor-cjj-spec/matrix-prp"
 REPO_ID = 1261866723
 OWNER_ID = 123868412
-PR = 581
-HEAD = "2c14a90706e0a9151e6c4e61463c59f6a3924ca0"
+PR = 582
+SOURCE_PARENT = "4de91a2fddc869592cc2cfae07ff6cc191b9d4b2"
 BASE = "41917030a10a0606c6c063979510dc3723b09e98"
-TREE = "ba9ba483caa7ff1f0a48f1f218837cd5253ce367"
 DOC = "app/docs/technical/prp323-501-solo-owner-ci-only-governance-review.md"
-DOC_BLOB = "1ac6c7c2379f46cc5c1487c8cae7a024685e457b"
-TITLE = "[PRP581-READONLY-EVIDENCE-V1]"
-SCHEMA = "prp581-readonly-evidence-v1"
-SCOPE = "READONLY_EVIDENCE"
+DOC_BLOB = "691f86a50960dfde6d62ba0f3b58d73b7abf67c2"
+ALLOWED_PATHS = frozenset((DOC, ".github/workflows/prp581-owner-evidence-readonly-review.yml",
+    "app/docs/technical/prp581-owner-event-collector-review.md",
+    "app/scripts/dev-collab/prp581-owner-event-collector.review.py",
+    "app/scripts/dev-collab/test_prp581_owner_event_collector_review.py"))
+TITLE = "[PRP582-ADOPTION-EVIDENCE-V2]"
+SCHEMA = "prp582-adoption-evidence-v2"
+SCOPE = "CI_ONLY_ADOPTION_OBSERVATION"
 MAX_EVENT = 1024 * 1024
 MAX_BODY = 2048
 MAX_RESPONSE = 4 * 1024 * 1024
 MAX_AGE = 600
 
 
+def sha(value):
+    return isinstance(value,str) and re.fullmatch(r"[0-9a-f]{40}",value) is not None
+
+
 def blocked(reason):
-    return {"state":"BLOCKED", "reason":reason, "advisoryFactCollectionSucceeded":False,
+    return {"state":"BLOCKED", "reason":reason, "advisoryFactCollectionSucceeded":False,"sourcePolicyLandingObserved":False,
             "trustedApproval":False,
             "mergeAuthorized":False,"productionAuthorized":False,
             "formalCiAuthorized":False,"requiredCheckSatisfied":False,"realRollback":False}
@@ -96,20 +102,18 @@ def validate_event(event,env,now):
         login=issue["user"]["login"]
         if sender.get("login")!=login or env.get("GITHUB_ACTOR")!=login or env.get("GITHUB_TRIGGERING_ACTOR")!=login:
             return None,"owner_context_mismatch"
-        # No refresh is automatic; a deployed workflow changes main and must be
-        # independently re-reviewed/re-pinned before this exact target can run.
-        if env.get("GITHUB_SHA")!=BASE:
-            return None,"fixed_default_branch_base_drift"
         raw=issue.get("body")
         if not isinstance(raw,str) or not 0<len(raw.encode())<=MAX_BODY:
             return None,"body_size"
         b=json.loads(raw,object_pairs_hook=unique_pairs)
-        expected={"schema":SCHEMA,"repository_id":REPO_ID,"pr":PR,"head":HEAD,"base":BASE,"tree":TREE,"scope":SCOPE,
+        expected={"schema":SCHEMA,"repository_id":REPO_ID,"pr":PR,"base":BASE,"scope":SCOPE,
                   "revoked":False}
-        if not obj(b) or set(b)!=set(expected)|{"issued_at","expires_at","nonce"}:
+        if not obj(b) or set(b)!=set(expected)|{"head","landing","tree","issued_at","expires_at","nonce"}:
             return None,"body_schema"
         if not all(type(b[k]) is type(v) and b[k]==v for k,v in expected.items()):
             return None,"fixed_scope_or_revoked"
+        if not all(sha(b[k]) for k in ("head","landing","tree")) or b["landing"]!=env.get("GITHUB_SHA") or b["head"]==b["landing"] or b["landing"]==BASE:
+            return None,"landing_or_sha_shape"
         if not isinstance(b["nonce"],str) or re.fullmatch(r"[0-9a-f]{32}",b["nonce"]) is None:
             return None,"nonce_shape"
         if not all(positive(x) for x in (b["issued_at"],b["expires_at"],now)):
@@ -141,26 +145,48 @@ def current_issue_matches(snapshot,current,now):
         return False
 
 
-def exact_pr(pr):
+def exact_pr(pr, body):
+    """Only the live fixed PR can nominate source and squash landing SHAs."""
     try:
-        return (pr.get("number")==PR and pr.get("state")=="open" and pr.get("draft") is True
-                and pr.get("merged") is False and pr["head"]["sha"]==HEAD and pr["base"]["sha"]==BASE
+        return (pr.get("number")==PR and pr.get("state")=="closed" and pr.get("draft") is False
+                and pr.get("merged") is True and 0<utc_epoch(pr.get("merged_at"))<=body["issued_at"]
+                and pr["head"]["sha"]==body["head"] and pr["merge_commit_sha"]==body["landing"]
                 and pr["base"]["ref"]=="main" and pr["head"]["repo"]["id"]==REPO_ID
-                and pr["base"]["repo"]["id"]==REPO_ID)
-    except (KeyError,TypeError,AttributeError):
+                and pr["base"]["repo"]["id"]==REPO_ID
+                and sha(pr["head"]["sha"]) and sha(pr["merge_commit_sha"]))
+    except (KeyError,TypeError,ValueError,AttributeError):
         return False
 
 
-def exact_candidate(commit,compare):
+def compare_paths(compare,count):
     try:
         files=compare["files"]
-        return (commit["sha"]==HEAD and commit["tree"]["sha"]==TREE
-                and [p["sha"] for p in commit["parents"]]==[BASE]
-                and compare["base_commit"]["sha"]==BASE and compare["merge_base_commit"]["sha"]==BASE
-                and compare["ahead_by"]==1 and compare["behind_by"]==0 and compare["total_commits"]==1
-                and len(files)==1 and files[0]["filename"]==DOC and files[0]["sha"]==DOC_BLOB
-                and files[0]["status"]=="added" and files[0]["additions"]==37
-                and files[0]["deletions"]==0 and files[0]["changes"]==37)
+        if not (isinstance(files,list) and len(files)==5 and compare["base_commit"]["sha"]==BASE
+                and compare["merge_base_commit"]["sha"]==BASE and compare["ahead_by"]==count
+                and compare["behind_by"]==0 and compare["total_commits"]==count):
+            return None
+        mapped={}
+        for row in files:
+            path=row["filename"]
+            if (path in mapped or path not in ALLOWED_PATHS or row["status"]!="added"
+                or row["deletions"]!=0 or not positive(row["additions"]) or row["changes"]!=row["additions"]
+                or not sha(row["sha"])):
+                return None
+            mapped[path]=row["sha"]
+        return mapped if set(mapped)==ALLOWED_PATHS and mapped[DOC]==DOC_BLOB else None
+    except (KeyError,TypeError,AttributeError):
+        return None
+
+
+def exact_landing(source,landing,source_compare,landing_compare,body):
+    try:
+        if not (source["sha"]==body["head"] and landing["sha"]==body["landing"]
+                and source["tree"]["sha"]==body["tree"]==landing["tree"]["sha"]
+                and [x["sha"] for x in source["parents"]]==[SOURCE_PARENT]
+                and [x["sha"] for x in landing["parents"]]==[BASE]):
+            return False
+        files=compare_paths(source_compare,2)
+        return files is not None and files==compare_paths(landing_compare,1)
     except (KeyError,TypeError,AttributeError):
         return False
 
@@ -174,15 +200,21 @@ class FixedPublicGet:
     def __init__(self,issue_number):
         if not positive(issue_number) or issue_number>10000000:
             raise ValueError("issue_number")
-        self.allowed={"","/issues/"+str(issue_number),"/branches/main","/pulls/581",
-                      "/git/commits/"+HEAD,"/compare/"+BASE+"..."+HEAD}
+        self.allowed={"","/issues/"+str(issue_number),"/branches/main","/pulls/582"}
         self.opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
         self.trace=[]
         self.failed=False
 
+    def bind_pr(self,pr,body):
+        if not exact_pr(pr,body):
+            return False
+        for value in (pr["head"]["sha"],pr["merge_commit_sha"]):
+            self.allowed.update(("/git/commits/"+value,"/compare/"+BASE+"..."+value))
+        return True
+
     def read(self,path):
         # No user-supplied URL/query, and no response redirects or follow-up.
-        if self.failed or len(self.trace)>=9:
+        if self.failed or len(self.trace)>=11:
             return None
         if path not in self.allowed:
             self.trace.append({"status":None,"result":"endpoint-not-allowed"})
@@ -217,32 +249,34 @@ def observe(event,env,now):
         return blocked(reason)
     issue=snapshot["issue"]
     api=FixedPublicGet(issue["number"])
-    # Re-read repository, issue, main, PR and precise candidate. Real approval,
-    # CI evidence/check publisher, durable replay and trusted time remain absent.
+    body=snapshot["body"]
     repo=api.read(""); current=api.read("/issues/"+str(issue["number"]))
-    branch=api.read("/branches/main")
-    pr=api.read("/pulls/581")
-    commit=api.read("/git/commits/"+HEAD)
-    compare=api.read("/compare/"+BASE+"..."+HEAD)
-    current_end=api.read("/issues/"+str(issue["number"]))
-    branch_end=api.read("/branches/main")
-    pr_end=api.read("/pulls/581")
+    branch=api.read("/branches/main"); pr=api.read("/pulls/582")
     def main_exact(x):
-        return obj(x) and x.get("name")=="main" and obj(x.get("commit")) and x["commit"].get("sha")==BASE
+        return (obj(x) and x.get("name")=="main" and x.get("protected") is True
+                and obj(x.get("commit")) and x["commit"].get("sha")==body["landing"])
+    if not (exact_repo(repo) and current_issue_matches(snapshot,current,int(time.time()))
+            and main_exact(branch) and api.bind_pr(pr,body)):
+        return blocked("live_fixed_pr_or_landing_unverified")
+    source=api.read("/git/commits/"+pr["head"]["sha"])
+    landing=api.read("/git/commits/"+pr["merge_commit_sha"])
+    source_compare=api.read("/compare/"+BASE+"..."+pr["head"]["sha"])
+    landing_compare=api.read("/compare/"+BASE+"..."+pr["merge_commit_sha"])
+    current_end=api.read("/issues/"+str(issue["number"]))
+    branch_end=api.read("/branches/main"); pr_end=api.read("/pulls/582")
     now_end=int(time.time())
     observations={
         "repository_exact":exact_repo(repo),
         "issue_current_matches":current_issue_matches(snapshot,current,now_end)
             and current_issue_matches(snapshot,current_end,now_end),
-        "current_main_exact":main_exact(branch) and main_exact(branch_end),
-        "pr_exact":exact_pr(pr) and exact_pr(pr_end),
-        "candidate_scope_exact":exact_candidate(commit,compare),
-        "protected_default_branch_observed":obj(branch) and branch.get("protected") is True
-            and obj(branch_end) and branch_end.get("protected") is True,
+        "current_protected_main_exact":main_exact(branch) and main_exact(branch_end),
+        "merged_pr_exact":exact_pr(pr,body) and exact_pr(pr_end,body),
+        "source_landing_tree_and_scope_exact":exact_landing(source,landing,source_compare,landing_compare,body),
     }
     report=blocked("execution_authority_not_established" if all(observations.values()) else "public_evidence_missing_or_drifted")
     report["observations"]=observations
     report["advisoryFactCollectionSucceeded"]=all(observations.values())
+    report["sourcePolicyLandingObserved"]=all(observations.values())
     report["http"]=api.trace
     report["missing"]=["TRUSTED_APPROVAL_ADMISSION","DURABLE_NONCE_AND_REVOCATION_LEDGER",
         "TRUSTED_CLOCK","INDEPENDENT_REVIEW_IDENTITY","EXACT_CI_CHECK_OWNER_AND_COMPLETE_EVIDENCE",

@@ -1,7 +1,7 @@
 # Fixed Owner issue evidence collection — local review candidate
 
 REVIEW ONLY / NOT ACTIVE / NO AUTHORIZATION. This narrow new workflow
-would observe a single fixed public #581 evidence-request schema. It is
+would observe a single fixed public #582 post-landing observation schema. It is
 not a state writer, an approval/merge/check publisher, an executor or a
 deployment gate. It does not modify existing workflows or use the
 collaboration App. Deployment, event triggering and budget/runner
@@ -22,16 +22,24 @@ does not match the existing collaboration request convention.
 
 The strict bounded event parser verifies a fixed request schema, exact
 candidate, timestamp/nonce shape, open state and immutable Owner context.
-It rereads the current issue and current main/PR/commit/compare before
-reporting only minimal public advisory facts. Editing, closing, locking,
+It rereads the current issue, protected main, merged fixed PR #582 and the
+source and squash landing commits/compare records, reporting only minimal
+public advisory facts. It requires the source commit's prior reviewed parent,
+original baseline merge-base, two source commits, one squash landing parent,
+identical source/landing tree and exactly five corresponding added blobs
+including the pinned policy document. Editing, closing, locking,
 expiry, changed scope or mismatched source denies the observation.
 Neither a captured event nor a body field is an authorization receipt.
 No event body, nonce, raw API response or secret is emitted.
 
-The current exact #581 allowlist is tied to the current main base. If this
-workflow were formally merged, main would change; this old pin must
-therefore fail closed before runner dispatch until a separately approved
-exact candidate and allowlist refresh. There is deliberately no arbitrary target selector.
+Only a v2 event whose landing SHA is the default-branch GITHUB_SHA can
+reach the job; both the fixed merged PR and live protected main must
+independently agree before dynamic source/landing SHA GETs are allowed.
+The original baseline remains fixed; no arbitrary target selector or
+self-predicted squash hash exists. A separately approved exact Owner decision
+and protected merge are external governance conditions, not verified
+approval receipts supplied by this observer. No policy execution, runtime
+authorization, or check publisher follows from the observed tree.
 It cannot satisfy exact current CI/checkout/check-publisher evidence or
 any authoritative gate. Missing durable nonce/revocation ledger, trusted
 clock, trusted independent review and admission all remain BLOCKED.

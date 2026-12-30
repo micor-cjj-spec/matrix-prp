@@ -1,4 +1,4 @@
-name: PRP581 Owner evidence read-only review
+name: PRP582 adoption evidence read-only review
 on:
   issues:
     types: [opened]
@@ -11,7 +11,6 @@ jobs:
     if: >-
       github.event_name == 'issues' &&
       github.ref == 'refs/heads/main' &&
-      github.sha == '41917030a10a0606c6c063979510dc3723b09e98' &&
       github.event.action == 'opened' &&
       github.event.repository.id == 1261866723 &&
       github.event.repository.private == false &&
@@ -25,15 +24,14 @@ jobs:
       github.event.issue.state == 'open' &&
       github.event.issue.locked == false &&
       !github.event.issue.pull_request &&
-      github.event.issue.title == '[PRP581-READONLY-EVIDENCE-V1]' &&
+      github.event.issue.title == '[PRP582-ADOPTION-EVIDENCE-V2]' &&
       github.run_attempt == 1 &&
-      fromJSON(github.event.issue.body).schema == 'prp581-readonly-evidence-v1' &&
+      fromJSON(github.event.issue.body).landing == github.sha &&
+      fromJSON(github.event.issue.body).schema == 'prp582-adoption-evidence-v2' &&
       fromJSON(github.event.issue.body).repository_id == 1261866723 &&
-      fromJSON(github.event.issue.body).pr == 581 &&
-      fromJSON(github.event.issue.body).head == '2c14a90706e0a9151e6c4e61463c59f6a3924ca0' &&
+      fromJSON(github.event.issue.body).pr == 582 &&
       fromJSON(github.event.issue.body).base == '41917030a10a0606c6c063979510dc3723b09e98' &&
-      fromJSON(github.event.issue.body).tree == 'ba9ba483caa7ff1f0a48f1f218837cd5253ce367' &&
-      fromJSON(github.event.issue.body).scope == 'READONLY_EVIDENCE' &&
+      fromJSON(github.event.issue.body).scope == 'CI_ONLY_ADOPTION_OBSERVATION' &&
       fromJSON(github.event.issue.body).revoked == false
     runs-on: ubuntu-24.04
     timeout-minutes: 3
