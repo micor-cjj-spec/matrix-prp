@@ -372,3 +372,90 @@ test('mobile visual viewport distinguishes pinch zoom from actual keyboard occlu
   assert.equal(isMobileKeyboardVisible(844, { height: 422, offsetTop: 100, scale: 2 }), false)
   assert.equal(isMobileKeyboardVisible(844, null), false)
 })
+
+
+test('chat authentication transitions erase owner messages and reject delayed old-account responses', () => {
+  const view = readFileSync(new URL('../src/views/ChatView.vue', import.meta.url), 'utf8')
+  const section = view.slice(view.indexOf('watch(() => auth.token,'), view.indexOf('const streamError = ref('))
+  assert.match(section, /\+\+chatAuthGeneration/)
+  assert.match(section, /controller\?\.abort\(\)/)
+  assert.match(section, /\+\+activeSelectionRequest/)
+  for (const field of ['selectedId.value = null', 'messages.value = []', 'blocksByMessage.value = {}',
+    'conversations.value = []', 'selectedScopes.value = []', 'preview.value = null',
+    'usage.value = null', 'settings.value = null', 'chatPhoto.value = null',
+    'photoReviewCanceled()', 'actionDialogVisible.value = false', 'activeActionId.value = null',
+    'previewing.value = false', 'confirming.value = false']) {
+    assert.ok(section.includes(field), `missing auth boundary cleanup: ${field}`)
+  }
+  for (const fn of ['loadSettings', 'refresh', 'loadMoreConversations', 'select', 'loadOlder',
+    'prepareInlineDiet', 'confirmPreviousHealthDraft', 'send', 'showPreview', 'confirmShare']) {
+    const start = view.indexOf(`async function ${fn}(`)
+    assert.ok(start >= 0, `missing ${fn}`)
+    const tail = view.slice(start, start + 4500)
+    assert.match(tail, /chatAuthGeneration/, `${fn} must enforce owner-epoch validity`)
+  }
+  assert.match(view, /if \(generation !== chatAuthGeneration\) return/)
+})
+
+test('chat photo review cannot survive an account or conversation boundary', () => {
+  const view = readFileSync(new URL('../src/views/ChatView.vue', import.meta.url), 'utf8')
+  const cancel = view.slice(view.indexOf('function photoReviewCanceled('), view.indexOf('async function prepareInlineDiet('))
+  for (const reset of ['++photoSelectionVersion.value', 'photoReviewOwnerToken = null',
+    'photoSource.value = null', 'photoPrivacyOpen.value = false', 'preparingPhoto.value = false']) {
+    assert.ok(cancel.includes(reset), `missing photo cleanup: ${reset}`)
+  }
+  for (const [start, end] of [['async function select(', 'async function loadOlder('],
+    ['function newChat(', 'function invalidatePreview(']]) {
+    assert.ok(view.slice(view.indexOf(start), view.indexOf(end)).includes('photoReviewCanceled()'))
+  }
+  const prepared = view.slice(view.indexOf('function photoPrepared('), view.indexOf('function photoReviewCanceled('))
+  assert.match(prepared, /reviewId !== photoSelectionVersion\.value/)
+  assert.match(prepared, /photoReviewOwnerToken !== auth\.token/)
+  assert.ok(prepared.indexOf('return') < prepared.indexOf('chatPhoto.value = redacted'))
+  assert.match(view, /:review-id="photoSelectionVersion"/)
+  assert.match(view, /:key="photoSelectionVersion"/)
+  const editor = readFileSync(new URL('../src/components/wellness/MealPhotoPrivacyEditor.vue', import.meta.url), 'utf8')
+  assert.match(editor, /const reviewId = props\.reviewId/)
+  assert.match(editor, /token === revision && reviewId === props\.reviewId/)
+})
+
+test('context sharing invalidates outstanding responses on same-account draft, conversation and cancellation boundaries', () => {
+  const view = readFileSync(new URL('../src/views/ChatView.vue', import.meta.url), 'utf8')
+  const reset = view.slice(view.indexOf('function invalidatePreview('), view.indexOf('function removeScope('))
+  for (const field of ['++contextReviewGeneration', 'preview.value = null', 'previewVisible.value = false',
+    'previewing.value = false', 'confirming.value = false']) assert.ok(reset.includes(field), field)
+  assert.match(view, /watch\(\[input, selectedId, selectedScopes, provider, model, chatPhoto, photoSelectionVersion\],[\s\S]*?flush: 'sync'/)
+  for (const [start, end] of [['async function select(', 'async function loadOlder('],
+    ['function newChat(', 'function invalidatePreview(']]) {
+    assert.ok(view.slice(view.indexOf(start), view.indexOf(end)).includes('invalidatePreview()'))
+  }
+  assert.match(view, /:before-close="cancelContextDialog"/)
+  assert.match(view, /@click="invalidatePreview">取消/)
+  for (const [start, end] of [['async function showPreview(', 'async function confirmShare('],
+    ['async function confirmShare(', 'function copy(']]) {
+    const body = view.slice(view.indexOf(start), view.indexOf(end))
+    assert.match(body, /ticket === contextReviewGeneration/)
+    assert.match(body, /generation === chatAuthGeneration/)
+    assert.match(body, /ownerToken === auth.token/)
+    assert.match(body, /if \(current\(\)\)/)
+  }
+  const confirm = view.slice(view.indexOf('async function confirmShare('), view.indexOf('function copy('))
+  assert.ok(confirm.indexOf('if (!current()') < confirm.indexOf('await send(approved.contextToken)'))
+  assert.match(confirm, /preview.value !== review/)
+  assert.match(confirm, /sameContextScopes\(approved.scopes\)/)
+})
+
+
+test('context approval displays the server-bound provider and credential class, rejecting stale model settings', () => {
+  const view = readFileSync(new URL('../src/views/ChatView.vue', import.meta.url), 'utf8')
+  const api = readFileSync(new URL('../src/api/ai.ts', import.meta.url), 'utf8')
+  const show = view.slice(view.indexOf('async function showPreview('), view.indexOf('async function confirmShare('))
+  assert.match(show, /review\.provider !== provider\.value \|\| review\.model !== model\.value/)
+  assert.match(show, /typeof review\.personalKey !== 'boolean'/)
+  assert.ok(show.indexOf('review.provider !== provider.value') < show.indexOf('preview.value = review'))
+  const dialog = view.slice(view.indexOf('title="确认本次共享的数据"'), view.indexOf('title="确认本次共享的数据"') + 1800)
+  assert.match(dialog, /preview\.provider.*preview\.model/)
+  assert.match(dialog, /preview\.personalKey/)
+  assert.doesNotMatch(dialog, /currentProviderName/)
+  assert.match(api, /interface AiContextPreview \{[\s\S]*?provider: string[\s\S]*?model: string[\s\S]*?personalKey: boolean/)
+})

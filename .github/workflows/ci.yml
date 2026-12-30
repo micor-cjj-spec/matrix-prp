@@ -38,11 +38,16 @@ jobs:
           cache-dependency-path: |
             app/backend/pom.xml
             app/experiments/spring-ai-spike/pom.xml
+      - name: Prepare pinned official Maven 3.9.16 (disposable CI only)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          bash -n app/deploy/mcp-staging/ci_prepare_maven_3916.sh
+          bash app/deploy/mcp-staging/ci_prepare_maven_3916.sh
       - name: Spring AI 1.1 offline DeepSeek compatibility tests
         working-directory: app/backend
         run: |
-          chmod +x mvnw
-          ./mvnw -B -f ../experiments/spring-ai-spike/pom.xml test
+          "$RUNNER_TEMP/apache-maven-3.9.16/bin/mvn" -B -f ../experiments/spring-ai-spike/pom.xml test
 
   backend-tests:
     runs-on: ubuntu-latest
@@ -172,7 +177,7 @@ jobs:
           MATRIX_PRP_VIDEO_ROOT: ${{ runner.temp }}/prp-video-it
         run: |
           chmod +x mvnw
-          "$RUNNER_TEMP/apache-maven-3.9.16/bin/mvn" -B -Dtest=VideoDatabaseIT,NotificationDatabaseIT,WellnessDatabaseIT,AiDatabaseIT,AgentTaskDatabaseIT,CodexJobDatabaseIT,FinanceLedgerDatabaseIT,FinanceImportDatabaseIT,VocalLibraryDatabaseIT,McpDatabaseIT,McpClientGrantDatabaseIT,McpIdentityLinkDatabaseIT,StagingReleaseDecisionJournalIT,ReviewVideoReadDatabaseIT,McpReviewVideoOwnedMysqlOAuthIT test
+          "$RUNNER_TEMP/apache-maven-3.9.16/bin/mvn" -B -Dtest=VideoDatabaseIT,NotificationDatabaseIT,WellnessDatabaseIT,AiDatabaseIT,AgentTaskDatabaseIT,CodexJobDatabaseIT,FinanceLedgerDatabaseIT,FinanceImportDatabaseIT,VocalLibraryDatabaseIT,McpDatabaseIT,McpClientGrantDatabaseIT,McpIdentityLinkDatabaseIT,PersonalOsAiConcurrencyDatabaseIT,StagingReleaseDecisionJournalIT,ReviewVideoReadDatabaseIT,McpReviewVideoOwnedMysqlOAuthIT test
 
 
   deployment-gate-tests:
@@ -205,6 +210,28 @@ jobs:
         run: python3 -m unittest discover -s app/scripts -p test_staging_runtime_evidence.py -v
       - name: Validate offline migration restore risk and unified release chain
         run: python3 -m unittest discover -s app/scripts -p test_staging_database_evidence.py -v
+      - name: Validate historical CI tier inventory and stable workflow contracts
+        run: node --test app/scripts/ci-workflow-contract.test.mjs
+      - name: Validate offline P3.7.1 evidence intake contract
+        run: python3 -m unittest discover -s app/scripts -p test_staging_evidence_intake.py -v
+      - name: Validate current-source CI OCI review intake (offline only)
+        run: python3 -m unittest discover -s app/scripts -p test_staging_ci_oci_review_intake.py -v
+      - name: Validate offline P3.7.2 signed runtime, database and module UAT receipts
+        run: python3 -m unittest discover -s app/scripts -p test_staging_authenticated_receipts.py -v
+      - name: Validate offline signed receipt replay and pinned signer manifest rehearsal
+        run: |
+          cd app/scripts
+          python3 -m unittest -v test_staging_receipt_replay_rehearsal test_staging_receipt_replay_adapter test_staging_signer_manifest_rehearsal
+      - name: Validate OCI descriptor byte correlation (offline only)
+        run: python3 -m unittest discover -s app/scripts -p test_staging_oci_evidence.py -v
+      - name: Validate OCI layout capture without registry or Docker access (synthetic only)
+        run: python3 -m unittest discover -s app/scripts -p test_collect_review_oci_descriptors.py -v
+      - name: Validate S6 environment and candidate status separation (offline only)
+        run: python3 -m unittest discover -s app/scripts -p test_staging_s6_status.py -v
+      - name: Validate legacy S0 inventory and report contract (synthetic only)
+        run: |
+          python3 -m unittest discover -s app/scripts -p test_unified_staging_inventory_readonly.py -v
+          python3 -m unittest discover -s app/scripts -p test_unified_staging_s0_report_review.py -v
       - name: Validate OAuth authorization metadata preflight fixtures
         run: python3 -m unittest discover -s app/deploy/mcp-oauth -p 'test_*.py' -v
       - name: Validate isolated MCP staging configuration guards
@@ -245,8 +272,10 @@ jobs:
           MYSQL_PWD=ci-root-password mysql -h 127.0.0.1 -uroot -e "
             CREATE DATABASE matrix_prp_flyway CHARACTER SET utf8mb4;
             CREATE DATABASE matrix_prp_legacy CHARACTER SET utf8mb4;
+            CREATE DATABASE matrix_prp_flyway_v29_v31 CHARACTER SET utf8mb4;
             GRANT ALL PRIVILEGES ON matrix_prp_flyway.* TO 'matrix_prp'@'%';
-            GRANT ALL PRIVILEGES ON matrix_prp_legacy.* TO 'matrix_prp'@'%';"
+            GRANT ALL PRIVILEGES ON matrix_prp_legacy.* TO 'matrix_prp'@'%';
+            GRANT ALL PRIVILEGES ON matrix_prp_flyway_v29_v31.* TO 'matrix_prp'@'%';"
           for schema in app/docker/mysql/init/*.sql; do
             MYSQL_PWD=ci-app-password mysql --default-character-set=utf8mb4 -h 127.0.0.1 -u matrix_prp matrix_prp_legacy < "$schema"
           done
@@ -261,11 +290,12 @@ jobs:
         env:
           MATRIX_PRP_FLYWAY_FRESH_URL: jdbc:mysql://127.0.0.1:3306/matrix_prp_flyway?useSSL=false
           MATRIX_PRP_FLYWAY_LEGACY_URL: jdbc:mysql://127.0.0.1:3306/matrix_prp_legacy?useSSL=false
+          MATRIX_PRP_FLYWAY_V29_V31_URL: jdbc:mysql://127.0.0.1:3306/matrix_prp_flyway_v29_v31?useSSL=false
           MATRIX_PRP_FLYWAY_DB_USER: matrix_prp
           MATRIX_PRP_FLYWAY_DB_PASSWORD: ci-app-password
         run: |
           chmod +x mvnw
-          ./mvnw -B -Dtest=FlywayMigrationIT test
+          ./mvnw -B -Dtest=FlywayMigrationIT,FlywayV29ToV31IT test
 
   keycloak-oauth-ephemeral:
     # Every main candidate; disposable runner only, never PRP production.
@@ -456,6 +486,7 @@ jobs:
     uses: ./.github/workflows/mcp-reviewed-oci-images.yml
     permissions:
       contents: read
+      actions: read
 
   mcp-integrated-first-party-nginx:
     uses: ./.github/workflows/mcp-first-party-nginx-route-review.yml

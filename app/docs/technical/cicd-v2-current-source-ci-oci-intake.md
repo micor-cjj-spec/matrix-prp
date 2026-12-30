@@ -1,0 +1,9 @@
+# Current-source CI OCI review intake
+
+This separate profile consumes actual three-artifact ZIP bytes, not the historic #430 staging witness. Use independently reviewed metadata from the exact OCI job attempt (not the latest retry label), exact PR head/base and actual tested merge checkout/tree, three distinct artifact IDs, sizes, provider ZIP SHA256 values and creation timestamps. The reviewed job must be successful; the profile does not infer full CI success.
+
+`python3 app/scripts/staging_ci_oci_review_intake.py --policy policy.json --images images.zip --descriptors descriptors.zip --runtime runtime.zip`
+
+Policy is a normalized claim: schema_version=1, profile=ci_exported_oci_review_v1, repository, branch, head, base, checkout, tree, schema, run_id, latest_attempt, job (id, name, run_id, attempt, head, checkout, tree, parents=[base,head], status, conclusion, started_at, finished_at), artifacts keyed images/descriptors/runtime (id, name, zip_digest, size, run_id, attempt, head, created_at). Times are integer UTC epoch seconds. Artifact digests are GitHub ZIP digests, not OCI config/manifest or release archive digests. Review checkout parents and timestamps independently. The exact OCI job name and artifact name prefixes are defined in the code. Preserve attempt 1 bytes as attempt 1 even if a different job later retries.
+
+The intake reuses prepare_plan/snapshot/receipt, copies only bounded allowlisted ZIP members into private temporary directories, re-reads inner archive and descriptor bytes, and compares stable runtime receipt, schema and chronology. Output CI_REVIEW_ONLY never authorizes stage, production, release or deployment. It is not a signer, a live runtime observation, a registry digest witness, full-layer verification, or a substitute for independently reviewed release-package evidence. Source authentication remains false. Historical P3.7.1 and S6 authority semantics stay unchanged.

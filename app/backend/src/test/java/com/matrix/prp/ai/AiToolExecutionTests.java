@@ -63,11 +63,12 @@ class AiToolExecutionTests {
         });
         AiSettingsService settings=mock(AiSettingsService.class);
         when(settings.selection(owner)).thenReturn(new AiSettingsStore.Selection("deepseek","deepseek-chat"));
-        when(settings.resolve(owner)).thenReturn(new AiSettingsService.Runtime(
+        when(settings.resolve(owner,"deepseek","deepseek-chat")).thenReturn(new AiSettingsService.Runtime(
             AiProviderCatalog.require("deepseek"),"deepseek-chat","test-only-key",true));
         AiContextConsentService consent=mock(AiContextConsentService.class);
         var snapshot=new AiContextService.Snapshot(List.of("tasks"),LocalDate.now(),Map.of());
-        when(consent.consume("approved-once",List.of("tasks"))).thenReturn(snapshot);
+        when(consent.consume("approved-once",List.of("tasks"))).thenReturn(
+            new AiContextConsentService.AuthorizedContext(snapshot,"deepseek","deepseek-chat",false));
         when(consent.augment(anyString(),eq(snapshot))).thenReturn("find my task");
         AiToolPlanner planner=mock(AiToolPlanner.class);
         when(planner.plan(any(),anyList(),anyList())).thenReturn(List.of(

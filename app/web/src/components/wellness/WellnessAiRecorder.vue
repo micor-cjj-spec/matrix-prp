@@ -201,7 +201,7 @@ async function save() {
     </div>
     <small v-if="preparingPhoto" role="status">图片待本地检查，确认后才可交给 AI 识别。</small>
     <small v-if="file">选中图片：{{ file.name }}（{{ photoSizeLabel(file.size) }}）</small>
-    <p class="capture-note">每张图片都需要先在本机检查；可裁剪和用实心黑块遮挡收货信息。仅处理后的图片可进入 AI 草稿识别，PRP 不保存原图。黑块遮挡不是自动识别隐私文字。</p>
+    <p class="capture-note">每张图片都需要先在本机检查；可裁剪和用实心黑块遮挡收货信息。仅在点击识别后向所选 AI 服务商发送处理后的图片和本次识别内容，PRP 不保存原图。黑块遮挡不是自动识别隐私文字。请参考所选 AI 服务商的隐私条款了解其数据处理规则。</p>
     <p v-if="error" role="alert" class="capture-error">{{ error }}</p>
     <small v-if="confirmOutcomeUncertain" role="status">确认结果未核实，已暂停重复提交；请先查看健康中心，再决定是否重新生成草稿。</small>
     <div v-if="draft" class="capture-draft">
