@@ -85,6 +85,8 @@ jobs:
         run: npm run build
       - name: Verify ChatGPT embedded wellness approval UI (no network)
         run: node --test app/scripts/mcp-wellness-approval-ui.test.mjs
+      - name: Test staging read-only collector with local fixtures
+        run: python3 -B -m unittest discover -s app/scripts/staging_ops -p 'test_*.py'
       - name: Verify future migration registry contracts
         run: node --test app/scripts/migration-policy-contract.test.mjs
       - name: Check source text encoding

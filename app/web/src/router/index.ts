@@ -136,6 +136,13 @@ const router = createRouter({
       meta: { requiresAuth: true, title: 'AI 模型与接口' },
     },
     {
+      path: '/me/staging-ops',
+      name: 'staging-ops',
+      component: () => import('@/views/StagingOpsView.vue'),
+      meta: { requiresAuth: true, adminOnly: true, title: '预发布巡检' },
+      beforeEnter: () => import.meta.env.VITE_STAGING_OPS === 'true' || { name: 'me' },
+    },
+    {
       path: '/me/agent-tasks',
       name: 'my-agent-tasks',
       component: () => import('@/views/AgentTasksView.vue'),
