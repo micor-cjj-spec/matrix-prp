@@ -1,0 +1,45 @@
+name: PRP582 adoption evidence read-only review
+on:
+  issues:
+    types: [opened]
+permissions: {}
+jobs:
+  owner-evidence-observation:
+    name: Owner evidence observation (no authority)
+    # An unmatched issue can produce a skipped workflow record, not a hosted job.
+    # Malformed JSON fails expression evaluation before any hosted execution.
+    if: >-
+      github.event_name == 'issues' &&
+      github.ref == 'refs/heads/main' &&
+      github.event.action == 'opened' &&
+      github.event.repository.id == 1261866723 &&
+      github.event.repository.private == false &&
+      github.event.repository.default_branch == 'main' &&
+      github.event.repository.owner.id == 123868412 &&
+      github.actor_id == '123868412' &&
+      github.triggering_actor == github.actor &&
+      github.event.sender.id == 123868412 &&
+      github.event.issue.user.id == 123868412 &&
+      github.event.issue.author_association == 'OWNER' &&
+      github.event.issue.state == 'open' &&
+      github.event.issue.locked == false &&
+      !github.event.issue.pull_request &&
+      github.event.issue.title == '[PRP582-ADOPTION-EVIDENCE-V2]' &&
+      github.run_attempt == 1 &&
+      fromJSON(github.event.issue.body).landing == github.sha &&
+      fromJSON(github.event.issue.body).schema == 'prp582-adoption-evidence-v2' &&
+      fromJSON(github.event.issue.body).repository_id == 1261866723 &&
+      fromJSON(github.event.issue.body).pr == 582 &&
+      fromJSON(github.event.issue.body).base == '41917030a10a0606c6c063979510dc3723b09e98' &&
+      fromJSON(github.event.issue.body).scope == 'CI_ONLY_ADOPTION_OBSERVATION' &&
+      fromJSON(github.event.issue.body).revoked == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Observe fixed public evidence only
+        run: python3 -B app/scripts/dev-collab/prp581-owner-event-collector.review.py
