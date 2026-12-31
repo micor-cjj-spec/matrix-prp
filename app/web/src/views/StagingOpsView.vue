@@ -4,6 +4,8 @@ import { isAxiosError } from 'axios'
 import AppLayout from '@/layouts/AppLayout.vue'
 import { listOps, startOps, states, types, type Task } from '@/api/stagingOps'
 
+const limited = import.meta.env.VITE_STAGING_OPS_LIMITED === 'true'
+const unavailable = (k: Task['kind']) => limited && (k === 'LOGS' || k === 'CONTAINERS')
 const roles = { backend: '后端', gateway: '网关' }
 const containers = ['已创建','运行中','已暂停','重启中','移除中','已退出','已终止']
 const checks = ['未配置','启动中','健康','异常']
@@ -47,7 +49,7 @@ async function refresh() {
   }
 }
 async function submit() {
-  if (!ready.value || busy.value || sending.value || loading.value) return
+  if (unavailable(kind.value) || !ready.value || busy.value || sending.value || loading.value) return
   sending.value = true
   try {
     const task = await startOps(kind.value, minutes.value)
@@ -75,10 +77,11 @@ onUnmounted(() => { disposed = true; window.clearTimeout(timer) })
       <header><div><p class="eyebrow">STAGING / READ ONLY</p><h1>预发布巡检</h1></div>
         <el-button :loading="loading" :disabled="sending" @click="refresh">刷新记录</el-button>
       </header>
-      <p>资源数据来自共享宿主机。容器、健康和日志仅覆盖预发布后端与网关。</p>
+      <p v-if="limited">无特权采集 · 可查看共享宿主机资源和预发布服务健康。未接入只读监控源，Docker 状态、重启次数和日志计数不可用。综合巡检仅返回可用指标。</p>
+      <p v-else>资源数据来自共享宿主机。容器状态、重启次数和日志摘要仅覆盖预发布后端与网关。日志仅提供分类计数。</p>
       <section class="controls">
-        <label>巡检任务<select v-model="kind"><option v-for="(v,k) in types" :key="k" :value="k">{{ v }}</option></select></label>
-        <label v-if="kind === 'ALL' || kind === 'LOGS'">日志范围<select v-model="minutes"><option v-for="min in [5,15,60]" :key="min" :value="min">近 {{ min }} 分钟</option></select></label>
+        <label>巡检任务<select v-model="kind"><option v-for="(v,k) in types" :key="k" :value="k" :disabled="unavailable(k)">{{ v }}{{ unavailable(k) ? '（不可用）' : '' }}</option></select></label>
+        <label v-if="!limited && (kind === 'ALL' || kind === 'LOGS')">日志范围<select v-model="minutes"><option v-for="min in [5,15,60]" :key="min" :value="min">近 {{ min }} 分钟</option></select></label>
         <el-button type="primary" :disabled="!ready || loading || busy" :loading="sending" @click="submit">{{ busy ? '任务进行中' : '下发巡检' }}</el-button>
       </section>
       <el-alert v-if="error" type="warning" :closable="false" :title="error" />
@@ -95,7 +98,7 @@ onUnmounted(() => { disposed = true; window.clearTimeout(timer) })
           </header>
           <p class="meta">#{{ selected.id.slice(0,8) }} · 更新于 {{ time(selected.changed) }}</p>
           <p v-if="active(selected)">{{ selected.status === 'QUEUED' ? '等待服务器领取任务' : '正在读取并汇总指标' }}，90 秒后超时。</p>
-          <p v-else-if="selected.status === 'PARTIAL'">部分数据不可用，请检查对应采集项。</p>
+          <p v-else-if="selected.status === 'PARTIAL'">部分数据不可用。缺失项不计为零，请检查监控源和采集时间。</p>
           <p v-else-if="selected.status !== 'SUCCEEDED'">未取得有效结果，请检查采集器状态后重新下发。</p>
           <template v-if="Object.keys(data).length">
             <article v-if="includes('RESOURCES')"><h3>宿主机资源</h3>
