@@ -10,6 +10,7 @@ import { useAuthStore } from '@/stores/auth'
 import { createInvitation } from '@/api/auth'
 import { disconnectCurrentDevice } from '@/api/notifications'
 
+const stagingOps = import.meta.env.VITE_STAGING_OPS === 'true'
 const auth = useAuthStore()
 const router = useRouter()
 const signingOut = ref(false)
@@ -68,6 +69,7 @@ async function logout() {
         <span><el-icon><Collection /></el-icon> 管理员工具</span>
         <RouterLink to="/me/agent-tasks" class="prp-inline-link"><el-icon><Monitor /></el-icon> OpenClaw 任务工作台</RouterLink>
         <RouterLink to="/me/codex-jobs" class="prp-inline-link"><el-icon><Tools /></el-icon> Codex 开发任务</RouterLink>
+        <RouterLink v-if="stagingOps" to="/me/staging-ops" class="prp-inline-link"><el-icon><Monitor /></el-icon> 预发布巡检</RouterLink>
         <el-button :loading="inviting" @click="inviteFriend">生成好友邀请码</el-button>
       </section>
       <el-button class="prp-sign-out" plain :loading="signingOut" @click="logout">退出登录</el-button>
