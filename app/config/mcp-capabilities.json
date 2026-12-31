@@ -37,6 +37,11 @@
       "reason": "Delete via immutable preview and approval"
     },
     {
+      "route": "GET /api/admin/staging-ops",
+      "status": "excluded",
+      "reason": "Staging host telemetry and per-administrator history are restricted to the authenticated administrator console"
+    },
+    {
       "route": "GET /.well-known/oauth-protected-resource/**",
       "status": "excluded",
       "reason": "OAuth discovery metadata is a protocol endpoint, not business logic"
@@ -265,6 +270,11 @@
       "status": "mapped",
       "tool": "prp_prepare_task_status",
       "reason": "Status-only change prepared from the current owned task; no full-field replacement or immediate write"
+    },
+    {
+      "route": "POST /api/admin/staging-ops",
+      "status": "excluded",
+      "reason": "Only the interactive staging administrator console may request host diagnostics"
     },
     {
       "route": "POST /api/ai/chat/stream",
