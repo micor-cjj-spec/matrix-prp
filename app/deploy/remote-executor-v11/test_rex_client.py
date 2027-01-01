@@ -403,7 +403,7 @@ class SlowScripts(ClientCase):
     def test_guard_also_stops_a_script_that_ignores_termination(self):
         code, _, err = self.run_job("--timeout", "1", self.script("trap '' TERM\nwhile :; do sleep 1; done\n"))
         self.assertEqual(code, client.REMOTE_FAILED)
-        self.assertIn("退出码 137" if ROOTFS else "退出码 -9", err)  # bwrap adds 128
+        self.assertRegex(err, "退出码 (137|-9)\n")  # depends on the timeout(1) build; bwrap adds 128
         self.assertIn("提前终止", err)
 
     def test_without_guard_a_timeout_blocks_later_jobs(self):
