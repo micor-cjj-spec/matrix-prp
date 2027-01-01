@@ -7,6 +7,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.nio.file.*;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Clock;
 import java.util.*;
 import org.springframework.beans.factory.annotation.Value;
@@ -71,9 +73,16 @@ public class StagingOps {
     }
 
     private static void write(Path file,Object value) throws IOException {
+        write(file,value,false);
+    }
+
+    /** Temp files start as 0600. Only the request is opened to its directory's group, for the separate consumer identity. */
+    private static void write(Path file,Object value,boolean groupReadable) throws IOException {
         Path temp = Files.createTempFile(file.getParent(),"ops-",".tmp");
         try {
             Files.write(temp,JSON.writeValueAsBytes(value));
+            if (groupReadable && Files.getFileAttributeView(temp,PosixFileAttributeView.class)!=null)
+                Files.setPosixFilePermissions(temp,PosixFilePermissions.fromString("rw-r-----"));
             Files.move(temp,file,StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
         } finally {
             Files.deleteIfExists(temp);
@@ -105,7 +114,7 @@ public class StagingOps {
             now,now,Status.QUEUED,Map.of());
         save(task);
         try {
-            write(request,Map.of("id",task.id(),"kind",kind,"minutes",minutes,"created",now));
+            write(request,Map.of("id",task.id(),"kind",kind,"minutes",minutes,"created",now),true);
         } catch (IOException error) {
             save(task.update(Status.FAILED,now,Map.of()));
             throw error;
