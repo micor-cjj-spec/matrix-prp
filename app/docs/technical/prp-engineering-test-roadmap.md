@@ -4,7 +4,7 @@
 
 - The backend `mvn verify` phase generates `target/site/jacoco/index.html` and `jacoco.xml`.
 - Pull request CI keeps its existing compile, unit, real-MySQL, migration, deployment-safety and frontend checks. `backend-tests` additionally uploads a coverage artifact (14-day retention).
-- The existing Surefire JVM memory ceiling is preserved: `@{argLine}` expands the JaCoCo agent while retaining `-Xmx160m` and `-XX:MaxMetaspaceSize=128m`.
+- Surefire JVM memory stays bounded: `@{argLine}` expands the JaCoCo agent while retaining `-Xmx160m` and `-XX:MaxMetaspaceSize=192m`. The single reused fork keeps cached Spring contexts, so Metaspace grows with dependencies and test contexts.
 - There is intentionally **no repository-wide percentage gate yet**. Record baseline coverage first; then introduce targeted thresholds on modified business components.
 - Regression protection is added separately for finance bill import and AI meal-draft authorization. No production data, schemas or deployment-controller permissions change.
 
