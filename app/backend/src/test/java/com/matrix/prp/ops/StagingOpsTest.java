@@ -1,6 +1,7 @@
 package com.matrix.prp.ops;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -8,6 +9,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.matrix.prp.auth.model.UserProfile;
 import com.matrix.prp.auth.service.AuthService;
 import java.nio.file.*;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Clock;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -56,6 +58,15 @@ class StagingOpsTest {
         assertEquals(0L,saved.metrics().get("up"));
         assertEquals(HttpStatus.TOO_MANY_REQUESTS,assertThrows(ResponseStatusException.class,
             ()->ops.submit(7,StagingOps.Kind.ALL,15)).getStatusCode());
+    }
+
+    @Test void onlyTheRequestIsGroupReadable() throws Exception {
+        assumeTrue(Files.getFileStore(root).supportsFileAttributeView("posix"));
+        ops.submit(7,StagingOps.Kind.HEALTH,15);
+        assertEquals("rw-r-----",PosixFilePermissions.toString(
+            Files.getPosixFilePermissions(root.resolve("in/request.json"))));
+        assertEquals("rw-------",PosixFilePermissions.toString(
+            Files.getPosixFilePermissions(root.resolve("state/history.json"))));
     }
 
     @Test void invalidEvidenceIsNotStored() throws Exception {
