@@ -177,8 +177,9 @@ public class GoalService {
 
     @Transactional
     public void delete(long id) {
-        get(id);
         long owner = CurrentUser.id();
+        db.queryForObject("SELECT id FROM prp_users WHERE id=? FOR UPDATE",Long.class,owner);
+        references.requireOwnedGoalForMutation(Long.toString(id));
         int updated = db.update("UPDATE prp_goals SET deleted=1,updated_at=?"
             + " WHERE id=? AND user_id=? AND deleted=0",
             LocalDateTime.now(), id, owner);
