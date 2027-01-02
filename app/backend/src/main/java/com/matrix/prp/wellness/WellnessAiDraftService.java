@@ -52,6 +52,7 @@ public class WellnessAiDraftService {
     private final boolean springAiStructuredEnabled;
     private final SpringAiVisionModelClient visionModel;
     private final boolean springAiVisionEnabled;
+    private final WellnessImageNormalizer imageNormalizer;
     private final int userRequests, globalRequests;
     private final long userTokens, globalTokens;
     private final HttpClient http=AiEgressTransport.httpClient().connectTimeout(Duration.ofSeconds(6)).build();
@@ -73,7 +74,16 @@ public class WellnessAiDraftService {
         @Value("${matrix-prp.ai.global-monthly-requests:10000}") int globalRequests,
         @Value("${matrix-prp.ai.user-monthly-reserved-tokens:12000000}") long userTokens,
         @Value("${matrix-prp.ai.global-monthly-reserved-tokens:60000000}") long globalTokens) {
+        this(db,wellness,settings,usage,json,structuredModel,structuredEnabled,visionModel,visionEnabled,
+            userRequests,globalRequests,userTokens,globalTokens,new WellnessImageNormalizer());
+    }
+
+    WellnessAiDraftService(JdbcTemplate db, WellnessService wellness, AiSettingsService settings,
+        AiStore usage, ObjectMapper json, SpringAiStructuredModelClient structuredModel, boolean structuredEnabled,
+        SpringAiVisionModelClient visionModel, boolean visionEnabled,
+        int userRequests, int globalRequests, long userTokens, long globalTokens, WellnessImageNormalizer imageNormalizer) {
         this.db=db; this.wellness=wellness; this.settings=settings; this.usage=usage; this.json=json;
+        this.imageNormalizer=Objects.requireNonNull(imageNormalizer);
         this.structuredModel=structuredModel; this.springAiStructuredEnabled=structuredEnabled;
         this.visionModel=visionModel; this.springAiVisionEnabled=visionEnabled;
         this.userRequests=userRequests;this.globalRequests=globalRequests;
@@ -286,13 +296,9 @@ public class WellnessAiDraftService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Describe the record in 1-1500 characters");
         byte[] bytes=null;
         String mime=null;
-        if(image!=null && !image.isEmpty()){
-            if(image.getSize()>3_000_000)
-                throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE,"Image must be <=3MB");
-            try { bytes=image.getBytes(); }
-            catch(Exception e){throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Cannot read image");}
-            mime=detect(bytes);
-            if(mime==null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Supported: JPEG, PNG, WebP");
+        if(image!=null){
+            bytes=imageNormalizer.normalize(image);
+            mime=WellnessImageNormalizer.OUTPUT_MIME;
         }
         var config=settings.resolve(user);
         String model=config.model();
@@ -311,8 +317,13 @@ public class WellnessAiDraftService {
         usage.reserve(user,month,reserved,userRequests,userTokens,globalRequests,globalTokens);
         JsonNode root=request(config,model,input,bytes,mime);
         JsonNode output=parseJson(root.path("choices").path(0).path("message").path("content").asText(""));
-        Map<String,Object> verified=verify(output);
         String action=output.path("action").asText();
+        // This upload surface is for food/order/label recognition only.
+        // Do not persist arbitrary vision-derived exercise or metric text.
+        if(bytes!=null && !"meal.create".equals(action))
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY,
+                "图片仅用于餐食识别；运动和体重请使用文字录入");
+        Map<String,Object> verified=verify(output);
         // Explicit calories originate only in the authenticated user's message, never the model JSON.
         if("meal.create".equals(action)) {
             reconcileExplicitIngredients(verified,input);
@@ -441,6 +452,7 @@ public class WellnessAiDraftService {
                 "若日期未指定用"+today()+"。餐次类型按时间与语义判断；文字只有数量时，只有常见明确份量可保守换算：鸡蛋可食部约50g/个、全麦面包约30g/片、牛奶约1g/ml；请在note明确写估算及份量，其他未知克重输出0不可伪造；照片可粗略估量分量（克）但务必提示用户核对，"+
                 "图片无法精确估计油量或分量，请提醒用户核对；单餐最多30项，每种明确列出的食物都应单独输出，禁止省略、截取或合并为综合菜品；超过30项请告知用户拆分或精简，不得暗中舍弃；未知克重用0且不得猜测热量。"+
                 "仅根据用户提供的信息填写，不能读取历史数据，也不得执行修改或删除。";
+            if(image!=null) rules+=" 图片输入仅允许 meal.create；不要生成运动或体重记录。";
             if ((image==null && springAiStructuredEnabled) ||
                     (image!=null && springAiVisionEnabled)) {
                 String answer;
