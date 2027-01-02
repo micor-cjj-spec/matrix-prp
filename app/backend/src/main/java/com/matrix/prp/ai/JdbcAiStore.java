@@ -70,6 +70,13 @@ public class JdbcAiStore implements AiStore {
     @Override
     @Transactional
     public void softDelete(long userId,String conversationId) {
+        // Serialize source revocation with PersonalMemoryService confirmation and
+        // AI candidate intake. Take the same owner mutex before any consistent
+        // read or conversation metadata write; no external call under this lock.
+        List<Long> owner = db.queryForList(
+            "SELECT id FROM prp_users WHERE id=? FOR UPDATE", Long.class, userId);
+        if (owner.size()!=1)
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND,"Conversation not found");
         ensureMetadata(userId,conversationId);
         int changed=db.update("""
             UPDATE prp_ai_conversation_meta m
