@@ -64,6 +64,9 @@ jobs:
           done < <(git ls-tree -r --name-only origin/main -- app/backend/src/main/resources/db/migration/)
           test "$count" -eq 24
           echo 'CI_ORIGINAL_MAIN_MIGRATIONS_V1_THROUGH_V24_IDENTICAL=YES'
+      - name: Prepare pinned official Maven before allocating MySQL
+        shell: bash
+        run: bash app/deploy/mcp-staging/ci_prepare_maven_3916.sh
       - name: Start only a brand-new loopback MySQL owned by this runner
         shell: bash
         run: |
@@ -107,8 +110,7 @@ jobs:
           }
 
           cd app/backend
-          chmod +x mvnw
-          ./mvnw -B -ntp -Dtest=ExistingPrpV24ToMcpV28UpgradeIT test
+          "$RUNNER_TEMP/apache-maven-3.9.16/bin/mvn" -B -ntp -Dtest=ExistingPrpV24ToMcpV28UpgradeIT test
           # Exercise the EXACT read-only SQL export and offline parser
           # against the newly upgraded disposable schema; never log raw
           # MySQL history metadata or credentials. An unverified shape

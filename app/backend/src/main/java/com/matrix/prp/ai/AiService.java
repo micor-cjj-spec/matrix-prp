@@ -154,13 +154,22 @@ public class AiService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A confirmed one-time context token is required");
         // Bind authorization to the authenticated user, selected model and exact preview.
         // The checked snapshot is never persisted as a chat message.
-        AiContextService.Snapshot snapshot = selectedScopes.isEmpty() ? null : consents.consume(contextToken, selectedScopes);
+        AiContextConsentService.AuthorizedContext authorized = selectedScopes.isEmpty()
+            ? null : consents.consume(contextToken, selectedScopes);
+        AiContextService.Snapshot snapshot = authorized == null ? null : authorized.snapshot();
         String providerPrompt = snapshot == null ? content : consents.augment(content, snapshot);
-        AiSettingsStore.Selection selected = settings.selection(user);
+        // A consented request uses the exact reviewed route, never a fresh selection after consume.
+        AiSettingsStore.Selection selected = authorized == null ? settings.selection(user)
+            : new AiSettingsStore.Selection(authorized.provider(), authorized.model());
         boolean legacy = selected.provider().equals("deepseek")
             && selected.model().equals(gateway.legacyModel())
-            && !settings.hasPersonalKey(user, "deepseek");
-        AiSettingsService.Runtime provider = legacy ? null : settings.resolve(user);
+            && !(authorized == null ? settings.hasPersonalKey(user, "deepseek") : authorized.personalKey());
+        // Freeze all consented runtime configurations before quota and worker admission.
+        AiSettingsService.Runtime provider = authorized != null
+            ? settings.resolve(user, selected.provider(), selected.model())
+            : legacy ? null : settings.resolve(user);
+        if (authorized != null && provider.legacy() == authorized.personalKey())
+            throw AiContextConsentService.credentialChanged();
         if (legacy) gateway.requireLegacyConfigured();
         List<DeepSeekClient.ChatMessage> history = new ArrayList<>();
         history.add(new DeepSeekClient.ChatMessage("system", AiPersona.SYSTEM_PROMPT));
@@ -208,7 +217,7 @@ public class AiService {
                             : approved.contains("wellness") && mealCoverageIntent(content)
                             ? List.of(new AiToolPlanner.Call("wellness_meal_coverage",
                                 json.createObjectNode().put("days", coverageDays(content))))
-                            : planner.plan(legacy ? settings.resolve(user) : provider,
+                            : planner.plan(legacy && authorized == null ? settings.resolve(user) : provider,
                                 history, tools.definitions(approved));
                         List<Map<String,Object>> observations = new ArrayList<>();
                         for (var call : calls) {

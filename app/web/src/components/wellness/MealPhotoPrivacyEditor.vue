@@ -6,8 +6,8 @@ import { prepareMealPhoto, photoDisposition, paintPrivateMealPhoto, remapPrivate
  * All operations run locally. The original File is used only for object-URL
  * decoding. Parent components receive the exported, redacted JPEG only.
  */
-const props = defineProps<{ source: File }>()
-const emit = defineEmits<{ prepared: [file: File]; cancel: [] }>()
+const props = defineProps<{ source: File; reviewId?: number }>()
+const emit = defineEmits<{ prepared: [file: File, reviewId?: number]; cancel: [] }>()
 const previewCanvas = ref<HTMLCanvasElement | null>(null)
 const ready = ref(false)
 const processing = ref(false)
@@ -176,6 +176,7 @@ async function confirm() {
   processing.value = true
   error.value = ''
   const token = revision
+  const reviewId = props.reviewId
   try {
     const width = image.naturalWidth * crop.value.width
     const height = image.naturalHeight * crop.value.height
@@ -195,7 +196,7 @@ async function confirm() {
       'image/jpeg', 0.9))
     const rendered = new File([blob], 'prp-redacted.jpg', { type: 'image/jpeg' })
     const prepared = await prepareMealPhoto(rendered)
-    if (token === revision) emit('prepared', prepared.file)
+    if (token === revision && reviewId === props.reviewId) emit('prepared', prepared.file, reviewId)
   } catch (e) {
     if (token === revision)
       error.value = e instanceof Error ? e.message : '图片隐私处理失败'

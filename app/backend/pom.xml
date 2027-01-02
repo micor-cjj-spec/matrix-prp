@@ -46,6 +46,12 @@
         </dependencies>
     </dependencyManagement>
 	<dependencies>
+        <!-- Pure-Java ImageIO WebP decoding for the bounded wellness upload normalizer. -->
+        <dependency>
+            <groupId>com.twelvemonkeys.imageio</groupId>
+            <artifactId>imageio-webp</artifactId>
+            <version>3.15.3</version>
+        </dependency>
         <!-- Only the Spring AI DeepSeek model library, NEVER the auto-config starter. -->
         <dependency>
             <groupId>org.springframework.ai</groupId>
